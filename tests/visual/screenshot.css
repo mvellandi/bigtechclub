@@ -1,0 +1,10 @@
+/* Playwright applies this stylesheet to every visual screenshot (stylePath in playwright.visual.config.ts). */
+
+/* Development-only controls are not part of the design under review. */
+.dev-switcher,
+iframe[data-effect-ui-devtools] { visibility: hidden !important; }
+
+/* macOS switches between overlay and classic scrollbars, for example when a mouse connects.
+   A classic scrollbar reserves a gutter (html has scrollbar-gutter: stable) and makes the layout
+   about 15 px narrower. Remove scrollbars so that every run uses the full viewport width. */
+html, body { scrollbar-width: none !important; }

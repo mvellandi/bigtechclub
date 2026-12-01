@@ -14,7 +14,7 @@ Terms:
 | --- | --- |
 | `tests/unit/` | Vitest: `Play`, `Story`, and `Scene` tests, and fixture data tests. Command: `npm test`. |
 | `tests/previews/` | Playwright journeys on the development server. Command: `npm run test:previews`. |
-| `tests/visual/` | Playwright screenshot comparison, its summary reporter, and the stylesheet that hides development controls. Command: `npm run test:visual`. |
+| `tests/visual/` | Playwright screenshot comparison, its summary reporter, and `screenshot.css`, which hides development controls and scrollbars. Command: `npm run test:visual`. |
 | `tests/production/` | Playwright checks of the production build. Command: `npm run test:previews:production`. |
 | `tests/support/` | Code shared by the Playwright suites: `browser.ts` with `test`, `expect`, and `waitForSettled`. |
 | `scripts/` | `visual-baseline.mjs` (baseline from a git ref) and `list-previews.mjs` (named preview paths). |
@@ -46,7 +46,7 @@ Terms:
 ## Visual comparison
 
 1. `npm run test:visual:baseline -- <ref>` checks out the ref in a temporary worktree, serves it with its own dependencies, and writes its screenshots to `.visual-baseline/`. `baseline.json` records the ref and SHA.
-2. `npm run test:visual` captures every named preview at 390 px and 1440 px, the open directory filter, and the open phone navigation. It hides development controls.
+2. `npm run test:visual` captures every named preview at 390 px and 1440 px, the open directory filter, and the open phone navigation. It hides development controls and scrollbars. Without scrollbars, the macOS scrollbar mode (overlay or classic) does not change the layout width.
 3. The run writes `test-results/visual-summary.json`. Each changed screenshot has its preview URL, sizes, changed pixel count, and changed regions. Each region has a review image in `test-results/visual-review/` that shows the baseline, the current screenshot, and the changed pixels in magenta.
 4. When the page height changes, content below the first changed row can be shifted, not changed. The summary notes this.
 5. `npm run previews:list` prints the path of every named preview as JSON.

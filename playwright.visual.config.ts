@@ -11,7 +11,7 @@ export default defineConfig({
   snapshotPathTemplate: '{testDir}/../../.visual-baseline/{projectName}/{arg}{ext}',
   reporter: [['list'], ['./tests/visual/summary-reporter.ts']],
   expect: {
-    toHaveScreenshot: { animations: 'disabled', stylePath: './tests/visual/hide-dev-chrome.css' },
+    toHaveScreenshot: { animations: 'disabled', stylePath: './tests/visual/screenshot.css' },
   },
   use: { baseURL, colorScheme: 'light', contextOptions: { reducedMotion: 'reduce' } },
   projects: [
