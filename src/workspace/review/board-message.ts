@@ -3,6 +3,7 @@ import { Schema } from 'effect';
 import { Width } from './board-state';
 import { Change, Scope } from './change-set';
 import { FrameEvent } from './preview-frame';
+import { QueueView, Reference, RequestRecord } from './queue/protocol';
 
 export const Message = UiSchema.TaggedEnum({
   Resized: { width: Schema.Finite },
@@ -27,6 +28,12 @@ export const Message = UiSchema.TaggedEnum({
   RemovedVariant: { app: Schema.String, variant: Schema.String },
   Copy: { entries: Schema.Array(Change) },
   Download: { entries: Schema.Array(Change) },
+  SubmitChanges: { variant: Schema.String },
+  AuthorizeProposal: { request: RequestRecord },
+  RefreshQueue: {},
+  ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },
+  QueueUpdated: { queue: QueueView, status: Schema.String },
+  QueueFailed: { status: Schema.String },
   Status: { status: Schema.String },
 });
 export type Message = typeof Message.Type;

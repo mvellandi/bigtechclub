@@ -4,6 +4,7 @@ import type { PreviewGroup } from '../manifest';
 import { Change, Scope } from './change-set';
 import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
+import { QueueView } from './queue/protocol';
 
 export const Width = Schema.Literals([390, 768, 1280]);
 const widths = Width.literals;
@@ -55,6 +56,9 @@ export const Board = Schema.Struct({
   showChanges: Schema.Boolean,
   note: Schema.String,
   status: Schema.String,
+  queue: Schema.NullOr(QueueView),
+  queueBusy: Schema.Boolean,
+  queueStatus: Schema.String,
   columnWidth: Schema.Finite,
   request: Schema.NullOr(SelectionRequest),
   requestToken: Schema.Int,

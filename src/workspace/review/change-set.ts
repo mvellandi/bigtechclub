@@ -39,6 +39,8 @@ export const State = Schema.Struct({
   entries: Schema.Array(Schema.Json),
 });
 
+export const Theme = Schema.Literals(['light', 'dark']);
+
 export const Change = Schema.Struct({
   id: Schema.String,
   app: Schema.String,
@@ -49,6 +51,8 @@ export const Change = Schema.Struct({
   url: Schema.String,
   scenario: NullableString,
   viewport: Viewport,
+  theme: Schema.optionalKey(Theme),
+  sourceCommit: Schema.optionalKey(Schema.String),
   element: Schema.Struct({
     ...Identity.fields,
     selector: Schema.String,

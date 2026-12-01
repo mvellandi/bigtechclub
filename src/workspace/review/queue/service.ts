@@ -1,0 +1,100 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Operation, QueueError, decode, queuePath } from './protocol.ts';
+import type { openQueue } from './store.ts';
+
+export const loopbackHosts = ['localhost', '127.0.0.1', '[::1]'];
+const loopbackAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
+
+async function readOperation(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 256 * 1024) {
+      req.resume();
+      throw new QueueError('Request exceeds 256 KB.', 413);
+    }
+    chunks.push(chunk);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new QueueError('Expected JSON.');
+  }
+  return decode(Operation, body);
+}
+
+export function queueService({
+  store, commit, loadPreviewValidator,
+}: {
+  store: () => ReturnType<typeof openQueue>;
+  commit: () => string;
+  loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
+}) {
+  async function handle(req: IncomingMessage) {
+    const { host, origin } = req.headers;
+    const port = req.socket.localPort;
+    if (!loopbackAddresses.includes(req.socket.remoteAddress ?? '') ||
+        !loopbackAddresses.includes(req.socket.localAddress ?? '') ||
+        !loopbackHosts.some(name => host === name + ':' + port || (port === 80 && host === name))) {
+      throw new QueueError('The queue is available on the loopback interface only.', 403);
+    }
+    if ((origin !== undefined && origin !== 'http://' + host) ||
+        (req.headers['sec-fetch-site'] !== undefined && req.headers['sec-fetch-site'] !== 'same-origin')) {
+      throw new QueueError('Cross-origin queue access is disabled.', 403);
+    }
+    if (req.method !== 'POST') throw new QueueError('Use POST.', 405);
+    if (req.headers['content-type']?.split(';')[0] !== 'application/json' || req.headers['x-review-queue'] !== '1') {
+      throw new QueueError('Expected a review queue JSON request.', 415);
+    }
+    const operation = await readOperation(req);
+    const queue = store();
+    switch (operation.type) {
+      case 'history':
+        return { commit: commit(), requests: queue.list() };
+      case 'list':
+        return queue.list().filter(request => request.status === 'queued');
+      case 'submit': {
+        const validatePreview = await loadPreviewValidator();
+        return queue.submit(operation.submission, submission => {
+          if (submission.baseCommit !== commit()) throw new QueueError('The checkout changed. Reopen the preview and recapture the draft.', 409);
+          for (const change of submission.changes) validatePreview(submission.app, submission.variant, change.url);
+        });
+      }
+      case 'claim':
+        return queue.claim(operation.ref);
+      case 'report': {
+        const validatePreview = operation.report.status === 'applied' ? await loadPreviewValidator() : null;
+        return queue.report(operation.ref, operation.token, operation.report, (report, submission) => {
+          if (report.status !== 'applied') return;
+          const { previews } = report.evidence;
+          if (!previews.some(preview => preview.variant === submission.variant)) {
+            throw new QueueError('Applied evidence must include the intended variant.');
+          }
+          for (const preview of previews) validatePreview?.(submission.app, preview.variant, preview.url);
+        });
+      }
+      case 'review':
+        if (operation.review.status === 'verified' && operation.review.commit !== commit()) {
+          throw new QueueError('The checkout changed. Reopen the tested commit.', 409);
+        }
+        return queue.review(operation.ref, operation.review);
+    }
+  }
+
+  return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (req.url?.split('?')[0] !== queuePath) return next();
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    res.setHeader('x-content-type-options', 'nosniff');
+    void handle(req).then(
+      result => res.end(JSON.stringify(result)),
+      error => {
+        res.statusCode = error instanceof QueueError ? error.status : 500;
+        res.end(JSON.stringify({ error: error instanceof QueueError ? error.message : 'The local queue is unavailable.' }));
+        if (!(error instanceof QueueError)) console.error('[review queue]', error);
+      },
+    );
+  };
+}

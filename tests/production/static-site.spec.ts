@@ -46,3 +46,12 @@ test('Twitter and the email load as static entries', async ({ page }) => {
   await page.goto('/email/');
   await expect(page.getByRole('heading', { name: 'Frame the problem' })).toBeVisible();
 });
+
+test('the production output excludes the review queue', async ({ page, request }) => {
+  const response = await request.post('/__review_queue', {
+    data: { type: 'history' }, headers: { 'x-review-queue': '1' },
+  });
+  expect(response.status()).toBe(404);
+  await page.goto('/club-web/');
+  expect(await page.locator('meta[name="workspace-review-commit"]').count()).toBe(0);
+});

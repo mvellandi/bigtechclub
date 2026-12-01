@@ -1,6 +1,8 @@
-import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
 import { Story } from '@effect/ui/testing';
 import { type FrameLocator, type Page } from '@playwright/test';
+import type { Operation, QueueView, RequestRecord } from '../../src/workspace/review/queue/protocol';
 import { MemberCard } from '../../src/ui/content';
 import { expect, test, waitForSettled } from '../support/browser';
 
@@ -271,4 +273,173 @@ test('the inspector resolves member ownership again after a preview remount', as
   const second = await select(768);
   expect(second).toBeTruthy();
   expect(second).not.toBe(first);
+});
+
+function queueCli<T>(baseURL: string, type: Operation['type'], input?: unknown, expectedExit = 0): T {
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/review-queue.ts', type], {
+    input: input === undefined ? undefined : JSON.stringify(input),
+    env: { ...process.env, BIGTECHCLUB_REVIEW_URL: baseURL, NODE_NO_WARNINGS: '1' },
+    encoding: 'utf8', timeout: 10_000,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(expectedExit);
+  return JSON.parse(expectedExit ? result.stderr : result.stdout);
+}
+
+const fieldDirectory = '/club-web/?variant=field-quest#/members';
+const atlasDirectory = '/club-web/#/members';
+const draftGroup = 'Field Quest changes';
+const fieldHistory = 'Field Quest recorded requests';
+
+async function phoneDraft(page: Page, value: string) {
+  await selectCard(page, 'Field Quest');
+  await page.getByLabel('Widths').selectOption({ label: 'Phone (≤ 480 px)' });
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill(value);
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: draftGroup })).toContainText(value);
+}
+
+async function submitPhoneDraft(page: Page, revision: number) {
+  await page.getByRole('region', { name: draftGroup }).getByRole('button', { name: 'Submit change set' }).click();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: fieldHistory })).toContainText(`Revision ${revision} · queued`);
+}
+
+function trialCss(value: string) {
+  return `@media (max-width: 480px) {
+    .field-quest .member-card:has(a[href$="/mina-rao"]) { padding-top: ${value}; }
+  }`;
+}
+
+async function readTarget(page: Page, change: RequestRecord['submission']['changes'][number]) {
+  const target = page.locator(change.element.selector);
+  await expect(target).toHaveCount(1);
+  return target.evaluate((node, property) => {
+    const bridge = window.workspaceBridge;
+    return {
+      owner: bridge?.ownerAt(bridge.root, node)?.path,
+      computed: getComputedStyle(node).getPropertyValue(property),
+      drafts: Boolean(document.getElementById('review-draft')),
+    };
+  }, change.style!.property);
+}
+
+test('the local queue moves a revised phone draft from board to CLI and back for verification', async ({ page, context, baseURL }, testInfo) => {
+  const base = baseURL!;
+  const desired = '29px';
+  const ref = ({ id, revision }: RequestRecord) => ({ id, revision });
+  await page.goto(board + '&path=/members');
+  await phoneDraft(page, '27px');
+  await submitPhoneDraft(page, 1);
+  const [first] = queueCli<RequestRecord[]>(base, 'list');
+  expect(first.submission.changes).toHaveLength(1);
+  expect(first.submission.changes[0]).toMatchObject({
+    url: fieldDirectory, theme: 'light', routeId: 'members', viewport: { width: 390, height: 844 },
+    scope: { instances: 'one', media: '(max-width: 480px)' },
+    element: { reviewKey: 'mina-rao', state: null },
+  });
+  expect(queueCli<RequestRecord>(base, 'submit', { submission: first.submission })).toEqual(first);
+  const obsolete = queueCli<{ token: string }>(base, 'claim', { ref: ref(first) });
+
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill(desired);
+  await waitForSettled(page);
+  await submitPhoneDraft(page, 2);
+  const [current] = queueCli<RequestRecord[]>(base, 'list');
+  expect(current).toMatchObject({ id: first.id, revision: 2 });
+  const result = queueCli<{ error: string }>(base, 'report', {
+    ref: ref(first), token: obsolete.token, report: { status: 'blocked', reason: 'Obsolete result.' },
+  }, 1);
+  expect(result.error).toContain('obsolete');
+  const { token } = queueCli<{ token: string }>(base, 'claim', { ref: ref(current) });
+  const [change] = current.submission.changes;
+  expect(change.style?.after).toBe(desired);
+  const property = change.style!.property;
+
+  const checks = [
+    { variant: 'field-quest', url: change.url, width: 390, height: 844, selector: mina, name: 'Target card' },
+    { variant: 'field-quest', url: change.url, width: 390, height: 844, selector: luca, name: 'Adjacent card' },
+    { variant: 'field-quest', url: change.url, width: 1280, height: 800, selector: mina, name: 'Target at desktop width' },
+    { variant: 'pocket-atlas', url: atlasDirectory, width: 390, height: 844, selector: mina, name: 'Corresponding Pocket Atlas card' },
+  ];
+  const previews = await Promise.all(checks.map(async ({ variant, url, width, height, selector, name }, index) => {
+    const preview = await context.newPage();
+    await preview.setViewportSize({ width, height });
+    await preview.goto(url);
+    await waitForSettled(preview);
+    const target = preview.locator(selector);
+    const computed = () => target.evaluate((node, property) => getComputedStyle(node).getPropertyValue(property), property);
+    const before = await computed();
+    if (index === 0) {
+      expect(await readTarget(preview, change)).toEqual({
+        owner: change.element.source?.instancePath, computed: change.style!.before, drafts: false,
+      });
+    }
+    await preview.addStyleTag({ content: trialCss(desired) });
+    const after = await computed();
+    expect(after).toBe(index === 0 ? desired : before);
+    expect(await preview.locator('#review-draft').count()).toBe(0);
+    await preview.close();
+    return { variant, url, observation: `${name} at ${width} px: ${before} → ${after}` };
+  }));
+
+  const evidence = { commit: current.submission.baseCommit, previews, test: 'Automated trial with a disposable CSS fixture.' };
+  const report = queueCli<RequestRecord>(base, 'report', { ref: ref(current), token, report: { status: 'applied', evidence } });
+  expect(report.status).toBe('applied');
+  const evidencePath = testInfo.outputPath('trial-evidence.json');
+  await writeFile(evidencePath, JSON.stringify({ request: ref(current), evidence }, null, 2));
+  await testInfo.attach('trial-evidence', { path: evidencePath, contentType: 'application/json' });
+
+  await page.getByRole('button', { name: 'Refresh requests' }).click();
+  await waitForSettled(page);
+  const history = page.getByRole('region', { name: fieldHistory });
+  await history.getByText('Revision 2 · applied', { exact: false }).click();
+  await expect(history).toContainText('Intended variant Field Quest');
+  await expect(history).toContainText('Observed variants Field Quest, Pocket Atlas');
+  await expect(history).toContainText(evidence.commit);
+  await expect(page.getByRole('region', { name: 'Pocket Atlas recorded requests' })).toContainText('Revision 2 · applied');
+  await expect(history.getByRole('button', { name: 'Verify result' })).toBeDisabled();
+
+  await page.getByLabel('Show changes in previews').uncheck();
+  await waitForSettled(page);
+  const fieldFrame = page.frames().find(frame => frame.url().includes('variant=field-quest'))!;
+  await fieldFrame.addStyleTag({ content: trialCss(desired) });
+  expect(await style(frame(page, 'Field Quest'), mina, property)).toBe(desired);
+  await history.getByRole('button', { name: 'Verify result' }).click();
+  await waitForSettled(page);
+  await expect(history).toContainText('Revision 2 · verified');
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+  await page.reload();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+});
+
+test('a changed source precondition is recorded as stale and keeps the draft', async ({ page, context, baseURL }) => {
+  const base = baseURL!;
+  await page.goto(board + '&path=/members');
+  await phoneDraft(page, '33px');
+  await submitPhoneDraft(page, 1);
+  const { requests } = queueCli<QueueView>(base, 'history');
+  const request = requests.find(record => record.status === 'queued' && record.submission.changes[0].style?.after === '33px')!;
+  const ref = { id: request.id, revision: request.revision };
+  const { token } = queueCli<{ token: string }>(base, 'claim', { ref });
+
+  const [change] = request.submission.changes;
+  const preview = await context.newPage();
+  await preview.setViewportSize(change.viewport);
+  await preview.goto(change.url);
+  await waitForSettled(preview);
+  await preview.addStyleTag({ content: trialCss('37px') });
+  const observed = await readTarget(preview, change);
+  expect(observed).toMatchObject({ owner: change.element.source?.instancePath, computed: '37px', drafts: false });
+  expect(observed.computed).not.toBe(change.style!.before);
+  await preview.close();
+
+  const reason = `Computed value changed from ${change.style!.before} to ${observed.computed}.`;
+  expect(queueCli<RequestRecord>(base, 'report', { ref, token, report: { status: 'stale', reason } })).toMatchObject({ status: 'stale' });
+  await page.getByRole('button', { name: 'Refresh requests' }).click();
+  await waitForSettled(page);
+  const history = page.getByRole('region', { name: fieldHistory });
+  await history.getByText('Revision 1 · stale', { exact: false }).click();
+  await expect(history).toContainText(reason);
+  await expect(page.getByRole('region', { name: draftGroup })).toContainText('33px');
 });

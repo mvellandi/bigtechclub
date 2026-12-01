@@ -1,0 +1,103 @@
+import { Schema } from 'effect';
+import { Change, Theme, mediaOptions } from '../change-set.ts';
+import { editableProperties } from '../properties.ts';
+
+export const queuePath = '/__review_queue';
+export const Commit = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/));
+const NonEmpty = Schema.String.check(Schema.isPattern(/\S/));
+const Revision = Schema.Int.check(Schema.isGreaterThan(0));
+export const Reference = Schema.Struct({ id: NonEmpty, revision: Revision });
+export const Phase = Schema.Literals([
+  'proposed', 'queued', 'claimed', 'applied', 'stale', 'blocked', 'verified', 'rejected', 'superseded',
+]);
+export const Draft = Schema.Struct({
+  ...Change.fields,
+  theme: Theme,
+  sourceCommit: Schema.optionalKey(Commit),
+  element: Schema.Struct({ ...Change.fields.element.fields, state: Schema.Null }),
+});
+export type Draft = typeof Draft.Type;
+export const Submission = Schema.Struct({
+  version: Schema.Literal(4),
+  kind: Schema.Literal('review-change-set'),
+  key: NonEmpty,
+  authorization: Schema.Literals(['reviewer', 'direct', 'proposal']),
+  baseCommit: Commit,
+  replaces: Schema.optionalKey(Reference),
+  app: NonEmpty,
+  variant: NonEmpty,
+  changes: Schema.Array(Draft).check(Schema.isMinLength(1)),
+});
+export type Submission = typeof Submission.Type;
+export const Evidence = Schema.Struct({
+  commit: Commit,
+  test: NonEmpty,
+  previews: Schema.Array(Schema.Struct({ variant: NonEmpty, url: NonEmpty, observation: NonEmpty })).check(Schema.isMinLength(1)),
+  pr: Schema.optionalKey(NonEmpty),
+});
+const Applied = Schema.Struct({ status: Schema.Literal('applied'), evidence: Evidence });
+const Unapplied = Schema.Struct({ status: Schema.Literals(['stale', 'blocked']), reason: NonEmpty });
+export const Report = Schema.Union([Applied, Unapplied]);
+export type Report = typeof Report.Type;
+export const RequestRecord = Schema.Struct({
+  ...Reference.fields,
+  submission: Submission,
+  status: Phase,
+  report: Schema.NullOr(Report),
+  reviewReason: Schema.NullOr(NonEmpty),
+  expiresAt: Schema.NullOr(Schema.Finite),
+});
+export type RequestRecord = typeof RequestRecord.Type;
+export const QueueView = Schema.Struct({ commit: Commit, requests: Schema.Array(RequestRecord) });
+export type QueueView = typeof QueueView.Type;
+
+export class QueueError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function decode<S extends Schema.Decoder<unknown>>(schema: S, input: unknown): S['Type'] {
+  try {
+    return Schema.decodeUnknownSync(schema)(input);
+  } catch (error) {
+    throw new QueueError(error instanceof Error ? error.message : 'Invalid request.');
+  }
+}
+
+export function validateSubmission(submission: Submission) {
+  const { app, variant, changes } = submission;
+  if (new Set(changes.map(change => change.id)).size !== changes.length) throw new QueueError('Draft IDs must be unique.');
+  for (const change of changes) {
+    const { id, style, note, element, scope, viewport, path } = change;
+    if (!id || !Number.isFinite(Date.parse(change.updatedAt)) || change.app !== app || change.variant !== variant ||
+        (change.sourceCommit !== undefined && change.sourceCommit !== submission.baseCommit) ||
+        !path.startsWith('/') || path.startsWith('//') || viewport.width <= 0 || viewport.height <= 0 ||
+        !mediaOptions.some(option => option.value === scope.media) || !element.anchor || !element.selector ||
+        !element.source?.instancePath || !element.source.component || (!style && !note?.trim()) ||
+        (style && (!editableProperties.includes(style.property) || !style.after.trim() || style.after === style.before))) {
+      throw new QueueError('A change has an invalid target, scope, property or value.');
+    }
+  }
+}
+
+export const Operation = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('history') }),
+  Schema.Struct({ type: Schema.Literal('list') }),
+  Schema.Struct({ type: Schema.Literal('submit'), submission: Submission }),
+  Schema.Struct({ type: Schema.Literal('claim'), ref: Reference }),
+  Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),
+  Schema.Struct({
+    type: Schema.Literal('review'),
+    ref: Reference,
+    review: Schema.Union([
+      Schema.Struct({ status: Schema.Literal('verified'), commit: Commit }),
+      Schema.Struct({ status: Schema.Literal('rejected'), reason: NonEmpty }),
+    ]),
+  }),
+]);
+export type Operation = typeof Operation.Type;
+
+export const reviewCommitMeta = 'workspace-review-commit';

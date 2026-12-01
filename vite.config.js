@@ -7,10 +7,13 @@ import { emailExports } from './src/email/export-plugin.tsx';
 
 const projectRoot = import.meta.dirname;
 
-export default defineConfig({
+export default defineConfig(async ({ command, isPreview }) => ({
   base: './',
   // Starts the Effect UI DevTools MCP server during `vite dev` only. The bridge mounts the overlay.
-  plugins: [tailwindcss(), emailExports(), DevToolsVite.plugin({ overlay: false, hot: false })],
+  plugins: [
+    tailwindcss(), emailExports(), DevToolsVite.plugin({ overlay: false, hot: false }),
+    command === 'serve' && !isPreview && (await import('./src/workspace/review/queue/plugin.ts')).reviewQueuePlugin(projectRoot),
+  ],
   publicDir: 'public',
   resolve: {
     alias: {
@@ -27,4 +30,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));

@@ -1,8 +1,10 @@
 import { Mount, UiSchema } from '@effect/ui';
 import { Html } from '@effect/ui/html';
 import { Effect, Queue, Schema, Stream } from 'effect';
-import { Identity, Source, State, Viewport } from './change-set';
+import { Identity, Source, State, Theme, Viewport } from './change-set';
 import { editableProperties } from './properties';
+import { readReviewCommit } from './queue/client';
+import { Commit } from './queue/protocol';
 import { ancestry, describe, identify, selectorFor } from './selection';
 import type {} from '../bridge.dev';
 
@@ -20,6 +22,8 @@ export const Selection = Schema.Struct({
   url: Schema.String,
   scenario: Schema.NullOr(Schema.String),
   viewport: Viewport,
+  theme: Theme,
+  sourceCommit: Schema.NullOr(Commit),
   text: Schema.String,
   source: Schema.NullOr(Source),
   state: Schema.NullOr(State),
@@ -78,6 +82,8 @@ function selectionOf(element: Element): typeof Selection.Type {
     url: win.location.href,
     scenario: new URLSearchParams(win.location.search).get('scenario'),
     viewport: { width: win.innerWidth, height: win.innerHeight },
+    theme: doc.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+    sourceCommit: readReviewCommit(doc),
     text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
     source: owner ? { component: owner.component, instancePath: owner.path, file: null, line: null } : null,
     state: owner && frame ? frame.stateOf(owner.instance) as typeof State.Type | null : null,

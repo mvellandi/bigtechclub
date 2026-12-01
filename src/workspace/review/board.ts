@@ -1,6 +1,6 @@
 import { Command, Component, Head, Mount } from '@effect/ui';
 import { BrowserHost, Html } from '@effect/ui/html';
-import { Effect, Queue, Schema, Stream } from 'effect';
+import { Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
@@ -12,6 +12,9 @@ import { changesView } from './changes-view';
 import { inspector } from './inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
+import { currentRequest, QueueCommand, retireVerified, snapshot } from './queue/board-command';
+import { readReviewCommit } from './queue/client';
+import { Commit } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -88,11 +91,12 @@ function updateLocation(model: Board) {
 }
 
 function newChange(model: Board, target: NonNullable<Board['selected']>, change: Pick<Change, 'style' | 'note'>): Change {
-  const { identity, routeId, path, url, scenario, viewport, text, source, state, variant } = target;
+  const { identity, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant } = target;
   return {
     id: '', updatedAt: '', app: model.app, variant,
     variantName: appFor(model.app).groups.find(group => group.id === variant)?.name ?? variant,
-    routeId, path, url, scenario, viewport,
+    routeId, path, url, scenario, viewport, theme,
+    ...(sourceCommit ? { sourceCommit } : {}),
     element: { ...identity, selector: selectorFor(identity, model.scope.instances), text, source, state },
     scope: model.scope,
     ...change,
@@ -105,6 +109,7 @@ const ReviewBoard = Html.component({
     base: Schema.String,
     initial: Schema.Struct(locationFields),
     changes: Schema.Array(Change),
+    openedCommit: Schema.NullOr(Commit),
   }),
   model: Board,
   message: Message,
@@ -114,9 +119,10 @@ const ReviewBoard = Html.component({
       ...$.props.initial,
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null,
       scope: defaultScope, changes: $.props.changes, showChanges: true, note: '', status: '',
-      columnWidth: 0, request: null, requestToken: 0,
+      columnWidth: 0, request: null, requestToken: 0, queue: null, queueBusy: true, queueStatus: '',
     };
-    return $.set(initial).run(updateLocation(initial));
+    return $.set(initial).run(updateLocation(initial),
+      QueueCommand.make({ action: { type: 'history' }, openedCommit: $.props.openedCommit }));
   },
   head: () => [Head.title('Review board · Big Tech Club')],
   update: {
@@ -228,6 +234,38 @@ const ReviewBoard = Html.component({
     },
     Copy: ($, { entries }) => $.run(copy.make({ entries })),
     Download: ($, { entries }) => $.run(download.make({ entries })),
+    SubmitChanges: ($, { variant }) => {
+      if ($.model.queueBusy || !$.model.queue) return $.model;
+      const baseCommit = $.model.queue.commit;
+      const entries = $.model.changes.filter(change => change.app === $.model.app && change.variant === variant);
+      const changes = entries.map(change => snapshot(change, baseCommit));
+      if (!changes.length) return $.model;
+      if (changes.some(change => !change)) {
+        return $.evolve({ queueStatus: 'Reopen the current preview and recapture drafts that lack its source revision.' });
+      }
+      const drafts = changes.filter(change => change !== null);
+      const existing = currentRequest($.model.queue.requests, drafts);
+      return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
+        action: { type: 'submit', changes: drafts, baseCommit, existing }, openedCommit: $.props.openedCommit,
+      }));
+    },
+    AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+      .run(QueueCommand.make({ action: { type: 'authorize', request }, openedCommit: $.props.openedCommit })),
+    RefreshQueue: ($) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+      .run(QueueCommand.make({ action: { type: 'history' }, openedCommit: $.props.openedCommit })),
+    ReviewRequest: ($, { ref, status }) => {
+      if ($.model.queueBusy) return $.model;
+      const commit = $.props.openedCommit;
+      if (status === 'verified' && ($.model.showChanges || !commit || commit !== $.model.queue?.commit)) return $.model;
+      return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
+        action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
+        openedCommit: commit,
+      }));
+    },
+    QueueUpdated: ($, { queue, status }) => $.evolve({
+      queue, queueBusy: false, queueStatus: status, changes: retireVerified($.model.changes, queue, $.props.openedCommit),
+    }),
+    QueueFailed: ($, { status }) => $.evolve({ queueBusy: false, queueStatus: status }),
     Status: ($, { status }) => $.evolve({ status }),
   },
   view: (h, model) => {
@@ -322,7 +360,7 @@ const ReviewBoard = Html.component({
         h.aside.class('panel').attr('aria-label', 'Review panel').children(
           selected ? inspector(h, model, selected, variantName)
             : h.p('Choose ', h.strong('Select element'), ', then click any element in a preview. Use the breadcrumb to select a parent element.'),
-          changesView(h, model),
+          changesView(h, model, h.props.openedCommit),
         ),
       ),
     );
@@ -331,7 +369,7 @@ const ReviewBoard = Html.component({
 
 const url = new URL(window.location.href);
 void launchApplication(BrowserHost.mount(ReviewBoard, {
-  base: url.origin + '/', initial: readBoard(url), changes: loadChanges(),
-}, applicationRoot()), import.meta.hot);
+  base: url.origin + '/', initial: readBoard(url), changes: loadChanges(), openedCommit: readReviewCommit(document),
+}, applicationRoot()).pipe(Layer.provide(QueueCommand.layer)), import.meta.hot);
 
 if (import.meta.hot) import.meta.hot.accept();

@@ -15,6 +15,7 @@
     "test:previews:production": "playwright test --config playwright.production.config.ts",
     "test:visual:baseline": "node scripts/visual-baseline.mjs",
     "test:visual": "playwright test --config playwright.visual.config.ts",
+    "review:queue": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/review-queue.ts",
     "previews:list": "node scripts/list-previews.mjs"
   },
   "devDependencies": {
