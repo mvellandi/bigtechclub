@@ -1,0 +1,17 @@
+{
+  "slug": "mina-rao",
+  "name": "Mina Rao-Lindqvist Abernathy",
+  "initials": "MR",
+  "city": "Berlin",
+  "region": "Europe",
+  "specialty": "Evaluation",
+  "interest": "Digital literacy",
+  "focus": "Building evaluation sets from multilingual support transcripts, then comparing reviewer disagreement across languages, product areas, and escalation paths before each release.",
+  "exploring": "How multilingual teams disagree on useful answers, and how to record that disagreement so that later reviewers can understand the decision.",
+  "links": [
+    { "label": "Personal site", "url": "https://example.com/mina" },
+    { "label": "Field notes on evaluation with multilingual reviewer panels", "url": "https://example.com/mina/notes" },
+    { "label": "Conference talk: measuring disagreement without hiding it", "url": "https://example.com/mina/talk" },
+    { "label": "Open dataset of anonymized support transcripts", "url": "https://example.com/mina/dataset" }
+  ]
+}

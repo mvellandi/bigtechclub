@@ -1,0 +1,42 @@
+# Review board
+
+The review board compares design variants of one app on the same route and records review changes for a coding agent. It is a development tool. It is not part of the production build.
+
+## Use the board
+
+1. Start the development server with `npm run dev`. Open the launcher and choose **Review board**. The board URL keeps the app, variants, width, route, and scenario.
+2. Navigate in any preview. Variants with the same route ID follow. A variant on standby receives no navigation, selection, or changes:
+   - "has no page for this route": the variant has no route with that ID.
+   - "has no record for this page": the variant has the route, but its page shows a not-found state.
+3. Choose **Select element** and click an element. The board selects the exact element under the pointer. Use the breadcrumb above the inspector to select a parent element.
+4. Set the **Scope** before you edit:
+   - **Variant:** the selected variant only.
+   - **Elements:** inside a repeated element, such as a member card, choose this instance only or the same element in every instance.
+   - **Widths:** all widths or one width range.
+5. Edit values in the inspector. Each edit becomes a change at once. A changed row has a reset button. Use **Note** for a change that the properties cannot express.
+6. The **Changes** list collects all changes per variant, across pages. The list survives a reload of the board. Choose a change to open its page and select its element. Clear **Show changes in previews** to compare with the source.
+7. Choose **Copy change set** or **Download** for a variant. Give the set to a coding agent in one request.
+
+The change set format is version 4. It is defined in `src/workspace/review/change-set.ts`. The development iframe bridge supplies the Effect UI component name and instance path. The `file` and `line` fields are `null`.
+
+Each change also records `element.state`, the state of the owning component instance when the reviewer selected the element:
+
+- `model` and `props`: the instance's Model and props, encoded with its Schemas.
+- `entries`: the instance's message log entries in Wire format. `Story.fromLog(Component, entries, { path })` from `@effect/ui/testing` replays them to that state, so an agent can reproduce it in a Story or Scene test.
+- `session` and `seq`: the preview frame's DevTools session and its latest log entry at selection. While that session is open, the DevTools MCP tool `show_entry` paints the preview as the reviewer saw it. `resume` returns to the live page.
+
+The inspector shows the log entry number, the Model, and the props of the selected element's instance.
+
+## Known limits
+
+- The board works only with development servers on the same origin.
+- A change applies to one variant. A fix for a shared component needs a note that names the other variants.
+- Change sets are stored in this browser only. Export a set to keep or share it.
+- An element without a review ID is identified by its child path from the nearest review ID, `main`, or `body`. A structural source change can break that path. The board reports when it cannot find the element of a change.
+- The inspector edits a fixed set of longhand CSS properties. Notes cover structure, content, and behavior.
+- Focus compares route IDs. A page must mark a missing record with `data-review-id="not-found"`, or its variant stays in focus and shows its own not-found page.
+- Only navigation that follows pointer or keyboard input in a preview leads the other variants. Redirects and navigation that the board sends do not.
+- The inspector displays the owning Effect UI instance path, for example `/ClubWeb/DirectoryPage[]/MemberCard[mina-rao]`.
+- `show_entry` works only while the review session that recorded a change is open. After a reload, use `Story.fromLog` with the exported entries.
+- `element.state` keeps at most 100 log entries of one instance, from a `Mounted` or `Update` entry. Encoded values larger than 16 KB are placeholders, which `Story.fromLog` cannot decode.
+- Changes stored by an earlier change set version do not load. Export them before you update the board.

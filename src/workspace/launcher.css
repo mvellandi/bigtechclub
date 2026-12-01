@@ -1,8 +1,8 @@
-body { margin: 0; background: #f6f4ec; color: #193b30; font-family: Inter, system-ui, sans-serif; }
+body { margin: 0; background: #efeaf8; color: #2a2240; font-family: Inter, system-ui, sans-serif; }
 .workspace { max-width: 50rem; margin: auto; padding: 8vh clamp(1.25rem, 6vw, 4rem); }
 .workspace header { padding-bottom: 1rem; border-bottom: 2px solid; font-weight: 700; }
 .workspace h1 { font: normal clamp(3.2rem, 8vw, 6rem)/1 Georgia, serif; letter-spacing: -.055em; }
-.workspace section { border-top: 1px solid #afbbb1; padding: 1rem 0; }
+.workspace section { border-top: 1px solid #c3b8da; padding: 1rem 0; }
 .workspace h2 { margin: 0; font-size: 1.5rem; }
 .workspace a { color: inherit; text-underline-offset: .2em; }
 .workspace summary { cursor: pointer; width: fit-content; padding: .6rem 0; }

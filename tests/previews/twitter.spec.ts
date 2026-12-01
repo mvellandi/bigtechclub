@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser';
 import { emptyProfileScenario } from '../../src/twitter/manifest.dev';
 
 test('Twitter profile renders posts', async ({ page }) => {

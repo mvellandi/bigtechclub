@@ -1,0 +1,60 @@
+# Verification
+
+This document describes how the UX workspace verifies appearance and behavior. `AGENTS.md` lists the commands to run for each change.
+
+Terms:
+
+- **Message log**: the Effect UI `MessageLog` service. Each component instance records entries to it, such as `Update`, `CommandStarted`, `CommandEnded`, `Failed`, and `LayerFailed`.
+- **Settled**: no Command run, Layer build, or initial or waiting query result is open, and the log is quiet.
+- **Baseline**: the screenshots of a reference git ref that a visual comparison uses.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `tests/unit/` | Vitest: `Play`, `Story`, and `Scene` tests, and fixture data tests. Command: `npm test`. |
+| `tests/previews/` | Playwright journeys on the development server. Command: `npm run test:previews`. |
+| `tests/visual/` | Playwright screenshot comparison, its summary reporter, and the stylesheet that hides development controls. Command: `npm run test:visual`. |
+| `tests/production/` | Playwright checks of the production build. Command: `npm run test:previews:production`. |
+| `tests/support/` | Code shared by the Playwright suites: `browser.ts` with `test`, `expect`, and `waitForSettled`. |
+| `scripts/` | `visual-baseline.mjs` (baseline from a git ref) and `list-previews.mjs` (named preview paths). |
+| `src/workspace/` | Development tools: the launcher, the experience registry (`experiences.dev.ts`), the review board (`review/`), and the workspace bridge (`bridge.dev.ts`). |
+| `src/<app>/manifest.dev.ts`, `src/<app>/variants.dev.ts` | Each app's variants and named previews. They stay with the app. |
+| `src/data/` | Fixture data: schemas (`domain.ts`), Query services and fixture Layers (`club-fixtures.ts`, `twitter-fixtures.ts`), Club Web JSON (`fixtures/`), and Club Web scenario names (`scenarios.ts`). A variant that has its own fixture JSON or scenario names keeps them in its variant files. The `scenario` query parameter selects a scenario. |
+| `*.config.ts` | `playwright.config.ts` (previews), `playwright.visual.config.ts`, `playwright.production.config.ts`, and `vitest.config.ts`. |
+| `.visual-baseline/`, `test-results/` | Generated output. Not committed. |
+
+## Tool roles
+
+| Need | Tool |
+| --- | --- |
+| Appearance does not change unexpectedly | `npm run test:visual` (Playwright `toHaveScreenshot`) with the settled signal |
+| Behavior of flows and components | `Play`, `Story`, and `Scene` tests in `tests/unit/` |
+| Behavior and failures in the real browser | Preview tests with the message log failure check |
+| Effect coding defects, such as an Effect that is never run | `@effect/tsgo` diagnostics in `npm run typecheck` |
+| Focused interaction question | T3 browser tools |
+| Wrong component, wrong state, or a Command that does not end | Effect UI DevTools overlay, or its MCP tools |
+| Layout shift or slow interaction | Chrome DevTools MCP performance trace |
+
+## Runtime signals
+
+1. In development, `src/workspace/bridge.dev.ts` keeps the last 2,000 message log entries of each page in `window.workspaceBridge.log`. It also sends them to Effect UI DevTools. Production builds keep the default no-op log.
+2. The `test` function in `tests/support/browser.ts` fails a browser test when any frame's log holds a `Failed` or `LayerFailed` entry.
+3. `waitForSettled(page)` waits until every frame is settled. For builds without the message log, it waits until no `.loading-grid` or `[aria-busy="true"]` element exists and the DOM is unchanged for 300 ms.
+4. During `vite dev`, the DevTools MCP server runs at `http://127.0.0.1:4774/mcp`, and `.mcp.json` registers it. Each top-level page and each review board frame is one session. If the port is taken, Vite continues without the server.
+
+## Visual comparison
+
+1. `npm run test:visual:baseline -- <ref>` checks out the ref in a temporary worktree, serves it with its own dependencies, and writes its screenshots to `.visual-baseline/`. `baseline.json` records the ref and SHA.
+2. `npm run test:visual` captures every named preview at 390 px and 1440 px, the open directory filter, and the open phone navigation. It hides development controls.
+3. The run writes `test-results/visual-summary.json`. Each changed screenshot has its preview URL, sizes, changed pixel count, and changed regions. Each region has a review image in `test-results/visual-review/` that shows the baseline, the current screenshot, and the changed pixels in magenta.
+4. When the page height changes, content below the first changed row can be shifted, not changed. The summary notes this.
+5. `npm run previews:list` prints the path of every named preview as JSON.
+
+## Constraints and risks
+
+- Effect UI and its DevTools are experimental snapshots. Keep `@effect/ui`, `@effect/ui-kit`, and `@effect/ui-devtools` on the same snapshot.
+- The settled signal reads the `result` field of query snapshots in the log. The review board's recorded state uses the Wire entry format and `Story.fromLog`. These are not stable APIs. Check them when the Effect UI snapshot changes.
+- Keep test assertions on entry `_tag`, Message `_tag`, and Model fields, not on full entries.
+- `@effect/tsgo` is before version 1.0. Its diagnostics can change between versions.
+- Screenshots use Chromium on one machine. Fonts render differently on other machines and browsers, so create the baseline and the comparison on the same machine.

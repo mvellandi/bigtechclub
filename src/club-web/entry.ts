@@ -1,13 +1,16 @@
 import { defaultVariant } from './default';
-import { mount } from './mount';
+import '../../themes/pocket-atlas.css';
+import '../../themes/components.css';
+import '../../main.css';
 
 async function start() {
   if (import.meta.env.DEV) {
-    const { startDevelopment } = await import('./start.dev');
-    return startDevelopment();
+    const { developmentVariant } = await import('./variants.dev');
+    return developmentVariant().mount(import.meta.hot);
   }
-  const { default: App } = await defaultVariant.load();
-  mount(App);
+  return defaultVariant.mount();
 }
 
 void start();
+
+if (import.meta.hot) import.meta.hot.accept();

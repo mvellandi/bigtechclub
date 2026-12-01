@@ -1,0 +1,126 @@
+import { Schema } from 'effect';
+import { experiences } from '../experiences.dev';
+import type { PreviewGroup } from '../manifest';
+import { Change, Scope } from './change-set';
+import { Selection } from './preview-frame';
+import { selectorFor } from './selection';
+
+export const Width = Schema.Literals([390, 768, 1280]);
+const widths = Width.literals;
+type FrameGroup = PreviewGroup & { id: string; entry: string };
+export const apps = experiences
+  .map(app => ({ name: app.name, groups: app.previews.filter((group): group is FrameGroup => Boolean(group.id && group.entry)) }))
+  .filter(app => app.groups.length);
+
+export const defaultScope = { instances: 'one', media: '' } as const;
+export const initialGroupIds = (app: typeof apps[number]) => app.groups.slice(0, 2).map(group => group.id);
+export const appFor = (name: string | null) => apps.find(app => app.name === name) ?? apps[0];
+export function readBoard(url: URL) {
+  const query = url.searchParams;
+  const app = appFor(query.get('app'));
+  const ids = query.get('variants')?.split(',').filter(id => app.groups.some(group => group.id === id));
+  const width = Number(query.get('width'));
+  return {
+    app: app.name,
+    variants: ids?.length ? ids : initialGroupIds(app),
+    width: widths.find(value => value === width) ?? 390 as const,
+    path: query.get('path') || '/',
+    scenario: query.get('scenario') || '',
+  };
+}
+
+export const locationFields = {
+  app: Schema.String,
+  variants: Schema.Array(Schema.String),
+  width: Width,
+  path: Schema.String,
+  scenario: Schema.String,
+};
+const SelectionRequest = Schema.Struct({
+  variant: Schema.String,
+  selector: Schema.String,
+  token: Schema.Int,
+  scroll: Schema.Boolean,
+  scope: Schema.NullOr(Scope),
+});
+export const Board = Schema.Struct({
+  ...locationFields,
+  lead: Schema.NullOr(Schema.String),
+  lastShared: Schema.String,
+  missing: Schema.Array(Schema.String),
+  picking: Schema.Boolean,
+  selected: Schema.NullOr(Schema.Struct({ ...Selection.fields, variant: Schema.String })),
+  scope: Scope,
+  changes: Schema.Array(Change),
+  showChanges: Schema.Boolean,
+  note: Schema.String,
+  status: Schema.String,
+  columnWidth: Schema.Finite,
+  request: Schema.NullOr(SelectionRequest),
+  requestToken: Schema.Int,
+});
+export type Board = typeof Board.Type;
+export type Selected = NonNullable<Board['selected']>;
+
+export function activeGroups(model: Board) {
+  return appFor(model.app).groups.filter(group => model.variants.includes(group.id));
+}
+
+export function routeFocus(groups: readonly FrameGroup[], path: string, lead: string | null) {
+  const leader = groups.find(group => group.id === lead)
+    ?? groups.find(group => group.routeAt?.(path) !== undefined)
+    ?? groups[0];
+  if (!leader) return [];
+  const route = leader.routeAt?.(path);
+  return groups.filter(group => group === leader || !group.routeAt || (route !== undefined && group.routeAt(path) === route))
+    .map(group => group.id);
+}
+
+export function focusFor(model: Board, groups = activeGroups(model)) {
+  const routed = routeFocus(groups, model.path, model.lead);
+  const present = routed.filter(id => !model.missing.includes(id));
+  return present.length ? present : routed;
+}
+
+export function clearSelection(model: Board): Board {
+  return { ...model, selected: null, note: '', status: '', request: null };
+}
+
+export function navigate(model: Board, path: string, lead: string | null): Board {
+  const groups = activeGroups(model);
+  const nextFocus = routeFocus(groups, path, lead);
+  const next = model.selected && !nextFocus.includes(model.selected.variant) ? clearSelection(model) : model;
+  return {
+    ...next,
+    path,
+    lead,
+    lastShared: nextFocus.length === groups.length ? path : model.lastShared,
+  };
+}
+
+export function findChange(model: Board, target: Selected, scope: Scope, property: string | null) {
+  const selector = selectorFor(target.identity, scope.instances);
+  return model.changes.find(change => change.app === model.app && change.variant === target.variant
+    && change.element.selector === selector && change.scope.media === scope.media
+    && (property ? change.style?.property === property : !change.style));
+}
+
+export function select(model: Board, variant: string, selection: typeof Selection.Type, scope?: Scope): Board {
+  const { identity } = selection;
+  const previous = model.changes.filter(change => change.app === model.app && change.variant === variant
+    && change.element.anchor === identity.anchor && change.element.path === identity.path
+    && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)).at(-1);
+  const selected = { ...selection, variant };
+  const nextScope = scope ?? previous?.scope ?? defaultScope;
+  return {
+    ...model, selected, scope: nextScope, picking: false, status: '', request: null,
+    note: findChange(model, selected, nextScope, null)?.note ?? '',
+  };
+}
+
+export function frameUrl(base: string, entry: string, scenario: string, path: string) {
+  const url = new URL(entry, base);
+  if (scenario) url.searchParams.set('scenario', scenario);
+  url.hash = path;
+  return url.pathname + url.search + url.hash;
+}

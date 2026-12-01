@@ -1,0 +1,337 @@
+import { Command, Component, Head, Mount } from '@effect/ui';
+import { BrowserHost, Html } from '@effect/ui/html';
+import { Effect, Queue, Schema, Stream } from 'effect';
+import { applicationRoot, launchApplication } from '../../ui/mount';
+import { Message } from './board-message';
+import {
+  Board, Width, activeGroups, appFor, apps, clearSelection, defaultScope, findChange, focusFor, frameUrl,
+  initialGroupIds, locationFields, navigate, readBoard, routeFocus, select,
+} from './board-state';
+import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, upsertChange } from './change-set';
+import { changesView } from './changes-view';
+import { inspector } from './inspector';
+import { PreviewFrame } from './preview-frame';
+import { selectorFor } from './selection';
+import './board.css';
+
+const heights = { 390: 844, 768: 1024, 1280: 800 };
+
+const shareUrl = Command.make('ShareBoardState', { args: locationFields }, ({ app, variants, width, path, scenario }) =>
+  Effect.sync(() => {
+    const query = new URLSearchParams({ app, variants: variants.join(','), width: String(width), path });
+    if (scenario) query.set('scenario', scenario);
+    history.replaceState(null, '', '?' + query);
+    return Component.noop;
+  }),
+);
+
+const persist = Command.make('SaveReviewChanges', {
+  args: { changes: Schema.Array(Change), status: Schema.optionalKey(Schema.String) },
+}, ({ changes, status }) => Effect.sync(() => {
+  saveChanges(changes);
+  return status ? Message.Status({ status }) : Component.noop;
+}));
+
+const recordChange = Command.make('RecordReviewChange', { args: { change: Change } }, ({ change }) =>
+  Effect.sync(() => Message.ChangeCommitted({
+    change: { ...change, id: crypto.randomUUID(), updatedAt: new Date().toISOString() },
+  })),
+);
+
+const confirmRemove = Command.make('ConfirmRemoveReviewChanges', {
+  args: { app: Schema.String, variant: Schema.String, name: Schema.String },
+}, ({ app, variant, name }) => Effect.sync(() =>
+  window.confirm(`Remove all ${name} changes? This cannot be undone.`)
+    ? Message.RemovedVariant({ app, variant })
+    : Component.noop,
+));
+
+const entryArgs = { entries: Schema.Array(Change) };
+const copy = Command.make('CopyReviewChangeSet', { args: entryArgs }, ({ entries }) =>
+  Effect.tryPromise(() => navigator.clipboard.writeText(JSON.stringify(createChangeSet(entries), null, 2))).pipe(
+    Effect.match({
+      onSuccess: () => Message.Status({ status: `${entries[0].variantName} change set copied. Paste it into your coding agent.` }),
+      onFailure: () => Message.Status({ status: 'The clipboard is unavailable. Download the change set instead.' }),
+    }),
+  ),
+);
+
+const download = Command.make('DownloadReviewChangeSet', { args: entryArgs }, ({ entries }) =>
+  Effect.sync(() => {
+    const blob = new Blob([JSON.stringify(createChangeSet(entries), null, 2)], { type: 'application/json' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `${entries[0].variant}-changes-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    return Component.noop;
+  }),
+);
+
+const measure = Mount.makeStream('MeasureReviewFrames', {}, (node: HTMLDivElement) =>
+  Stream.callback<number>(queue => Effect.acquireRelease(
+    Effect.sync(() => {
+      const observer = new ResizeObserver(([entry]) => Queue.offerUnsafe(queue, entry.contentRect.width));
+      observer.observe(node);
+      return observer;
+    }),
+    observer => Effect.sync(() => observer.disconnect()),
+  )),
+);
+
+function locationOf({ app, variants, width, path, scenario }: Board) {
+  return { app, variants, width, path, scenario };
+}
+
+function updateLocation(model: Board) {
+  return shareUrl.make(locationOf(model));
+}
+
+function newChange(model: Board, target: NonNullable<Board['selected']>, change: Pick<Change, 'style' | 'note'>): Change {
+  const { identity, routeId, path, url, scenario, viewport, text, source, state, variant } = target;
+  return {
+    id: '', updatedAt: '', app: model.app, variant,
+    variantName: appFor(model.app).groups.find(group => group.id === variant)?.name ?? variant,
+    routeId, path, url, scenario, viewport,
+    element: { ...identity, selector: selectorFor(identity, model.scope.instances), text, source, state },
+    scope: model.scope,
+    ...change,
+  };
+}
+
+const ReviewBoard = Html.component({
+  name: 'ReviewBoard',
+  props: Schema.Struct({
+    base: Schema.String,
+    initial: Schema.Struct(locationFields),
+    changes: Schema.Array(Change),
+  }),
+  model: Board,
+  message: Message,
+}).make({
+  init: ($) => {
+    const initial: Board = {
+      ...$.props.initial,
+      lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null,
+      scope: defaultScope, changes: $.props.changes, showChanges: true, note: '', status: '',
+      columnWidth: 0, request: null, requestToken: 0,
+    };
+    return $.set(initial).run(updateLocation(initial));
+  },
+  head: () => [Head.title('Review board · Big Tech Club')],
+  update: {
+    Resized: ($, { width }) => $.evolve({ columnWidth: width }),
+    AppChanged: ($, { app }) => {
+      const next = {
+        ...clearSelection($.model), app, variants: initialGroupIds(appFor(app)),
+        path: '/', lastShared: '/', scenario: '', lead: null, missing: [],
+      };
+      return $.set(next).run(updateLocation(next));
+    },
+    VariantToggled: ($, { id, enabled }) => {
+      const variants = appFor($.model.app).groups.map(group => group.id)
+        .filter(variant => variant === id ? enabled : $.model.variants.includes(variant));
+      const next = { ...clearSelection($.model), variants, missing: $.model.missing.filter(variant => variants.includes(variant)) };
+      return $.set(next).run(updateLocation(next));
+    },
+    WidthChanged: ($, { width }) => {
+      const next = { ...clearSelection($.model), width, missing: [] };
+      return $.set(next).run(updateLocation(next));
+    },
+    StartedPreview: ($, { url: href }) => {
+      if (!href) return $.model;
+      const url = new URL(href, $.props.base);
+      const scenario = url.searchParams.get('scenario') ?? '';
+      const next = navigate({ ...clearSelection($.model), scenario, missing: [] }, url.hash.slice(1) || '/', null);
+      return $.set(next).run(updateLocation(next));
+    },
+    WentTo: ($, { path }) => {
+      const next = navigate($.model, path, null);
+      return $.set(next).run(updateLocation(next));
+    },
+    PickingToggled: ($) => $.evolve({ picking: !$.model.picking }),
+    Frame: ($, { variant, event }) => {
+      const model = $.model;
+      if (!model.variants.includes(variant)) return model;
+      switch (event._tag) {
+        case 'Navigated': {
+          if (!focusFor(model).includes(variant)) return model;
+          const next = navigate(model, event.path, variant);
+          return $.set(next).run(updateLocation(next));
+        }
+        case 'MissingChanged': {
+          if (event.missing === model.missing.includes(variant)) return model;
+          const next = { ...model, missing: event.missing ? [...model.missing, variant] : model.missing.filter(id => id !== variant) };
+          return next.selected && !focusFor(next).includes(next.selected.variant) ? clearSelection(next) : next;
+        }
+        case 'Selected': {
+          if (event.requestToken !== null && model.request?.token !== event.requestToken) return model;
+          return select(model, variant, event.selection, model.request?.scope ?? undefined);
+        }
+        case 'SelectionMissing':
+          return model.request?.token === event.requestToken
+            ? $.evolve({ request: null, status: 'The element of this change is not on the page. The source may have changed.' })
+            : model;
+      }
+    },
+    ChoseAncestor: ($, { selector }) => {
+      if (!$.model.selected) return $.model;
+      const token = $.model.requestToken + 1;
+      return $.evolve({ selected: null, requestToken: token, request: {
+        variant: $.model.selected.variant, selector, token, scroll: false, scope: null,
+      } });
+    },
+    ClearedSelection: ($) => clearSelection($.model),
+    ScopeChanged: ($, { scope }) => $.evolve({
+      scope,
+      note: $.model.selected ? findChange($.model, $.model.selected, scope, null)?.note ?? '' : '',
+    }),
+    PropertyChanged: ($, { property, value }) => {
+      if (!$.model.selected) return $.model;
+      const before = $.model.selected.before[property];
+      const change = newChange($.model, $.model.selected, { style: { property, before, after: value.trim() }, note: null });
+      return $.run(recordChange.make({ change }));
+    },
+    NoteEdited: ($, { note }) => $.evolve({ note }),
+    NoteSaved: ($) => {
+      if (!$.model.selected) return $.model;
+      const note = $.model.note.trim();
+      const change = newChange($.model, $.model.selected, { style: null, note });
+      return $.evolve({ status: '' }).run(recordChange.make({ change }));
+    },
+    ChangeCommitted: ($, { change }) => {
+      const remove = change.style ? !change.style.after || change.style.after === change.style.before : !change.note;
+      const changes = remove ? $.model.changes.filter(entry => changeKey(entry) !== changeKey(change)) : upsertChange($.model.changes, change);
+      const status = change.style ? undefined : change.note ? 'Note saved.' : 'Note removed.';
+      return $.evolve({ changes }).run(persist.make(status ? { changes, status } : { changes }));
+    },
+    ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
+    Reveal: ($, { change }) => {
+      const model = $.model;
+      const variants = appFor(model.app).groups.map(group => group.id).filter(id => id === change.variant || model.variants.includes(id));
+      const width = Width.literals.find(width => width === change.viewport.width) ?? model.width;
+      const token = model.requestToken + 1;
+      const next = navigate({
+        ...clearSelection(model), variants, width, scenario: change.scenario ?? '',
+        requestToken: token, request: { variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope },
+      }, change.path, change.variant);
+      return $.set(next).run(updateLocation(next));
+    },
+    Remove: ($, { id }) => {
+      const changes = $.model.changes.filter(change => change.id !== id);
+      return $.evolve({ changes }).run(persist.make({ changes }));
+    },
+    RemoveVariant: ($, { variant, name }) => $.run(confirmRemove.make({ app: $.model.app, variant, name })),
+    RemovedVariant: ($, { app, variant }) => {
+      const changes = $.model.changes.filter(change => !(change.app === app && change.variant === variant));
+      return $.evolve({ changes }).run(persist.make({ changes }));
+    },
+    Copy: ($, { entries }) => $.run(copy.make({ entries })),
+    Download: ($, { entries }) => $.run(download.make({ entries })),
+    Status: ($, { status }) => $.evolve({ status }),
+  },
+  view: (h, model) => {
+    const { app, variants, width, path, scenario, lastShared, picking, selected, request } = model;
+    const groups = activeGroups(model);
+    const routed = routeFocus(groups, path, model.lead);
+    const focus = focusFor(model, groups);
+    const columns = Math.max(groups.length, 1);
+    const available = model.columnWidth ? (model.columnWidth - (columns - 1) * 16) / columns : width;
+    const scale = Math.min(1, Math.max(0, available / width));
+    const height = heights[width];
+    const focusNames = groups.filter(group => focus.includes(group.id)).map(group => group.name);
+    const variantName = groups.find(group => group.id === selected?.variant)?.name ?? '';
+    const startLinks = groups[0]?.links ?? [];
+
+    return h.div.class('board').children(
+      h.header.class('board-bar').children(
+        h.a.attr('href', '../').children('Workspace'), h.h1('Review board'),
+        apps.length > 1 && h.label('App', h.select.value(app).on('change', ({ value }) => Message.AppChanged({ app: value }))
+          .children(apps.map(entry => h.option(entry.name)))),
+        h.fieldset(
+          h.legend('Variants'),
+          appFor(app).groups.map(group => h.label.key(group.id).children(
+            h.input.attr('type', 'checkbox').checked(variants.includes(group.id))
+              .on('change', ({ checked }) => Message.VariantToggled({ id: group.id, enabled: checked })),
+            group.name,
+          )),
+        ),
+        h.fieldset(
+          h.legend('Width'),
+          Width.literals.map(value => h.label(
+            h.input.attrs({ type: 'radio', name: 'width' }).checked(width === value)
+              .on('change', Message.WidthChanged({ width: value })),
+            `${value} px`,
+          )),
+        ),
+        h.label('Start from', h.select.value('').on('change', ({ value }) => Message.StartedPreview({ url: value })).children(
+          h.option.attr('value', '').children('Choose a preview…'),
+          startLinks.map(link => h.option.attr('value', link.href).children(link.label)),
+        )),
+        h.button.attrs({ type: 'button', 'aria-pressed': picking ? 'true' : 'false' }).on('click', Message.PickingToggled())
+          .children(picking ? 'Selecting… click an element' : 'Select element'),
+      ),
+      h.p.class('board-state').attr('role', 'status').children(
+        h.code(path), scenario && [' · scenario ', h.code(scenario)],
+        focus.length < groups.length && ` · focus: ${focusNames.join(', ')}`,
+      ),
+      h.div.class('board-body').children(
+        h.div.class('frames').onMount(measure().pipe(Mount.map(width => Message.Resized({ width })))).children(
+          groups.map(group => {
+            const focused = focus.includes(group.id);
+            const hasRoute = routed.includes(group.id);
+            const src = frameUrl(h.props.base, group.entry, scenario, hasRoute ? path : lastShared);
+            const returnPath = lastShared !== path ? lastShared : '/';
+            return h.figure.key(group.id).class('frame').children(
+              h.figcaption(
+                h.strong(group.name, !focused && h.span.class('standby-tag').children(' · standby')),
+                h.a.attrs({ href: src, target: '_blank', rel: 'noreferrer' }).children('Open in tab'),
+              ),
+              h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
+                PreviewFrame(h, {
+                  key: `${group.id}:${width}:${scenario}`,
+                  props: {
+                    title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
+                    config: {
+                      path: hasRoute ? path : null,
+                      css: model.showChanges ? changesCss(model.changes.filter(change => change.app === app && change.variant === group.id)) : '',
+                      picking: picking && focused,
+                      selected: selected?.variant === group.id ? selectorFor(selected.identity, 'one') : null,
+                      request: request?.variant === group.id ? request : null,
+                    },
+                  },
+                  onEmit: {
+                    Navigated: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Navigated' } }),
+                    MissingChanged: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'MissingChanged' } }),
+                    Selected: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Selected' } }),
+                    SelectionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'SelectionMissing' } }),
+                  },
+                }),
+                !focused && h.div.class('standby').attrs({ role: 'note', 'aria-label': `${group.name} standby` }).children(
+                  h.strong(hasRoute ? `${group.name} has no record for this page.` : `${group.name} has no page for this route.`),
+                  h.p(h.code(path.split('?')[0]),
+                    ` ${hasRoute ? 'has content' : 'exists'} only in ${focusNames.join(' and ')}. Navigation, selection, and changes apply there until you return to a shared page.`,
+                  ),
+                  h.button.attr('type', 'button').on('click', Message.WentTo({ path: returnPath }))
+                    .children('Return all variants to ', h.code(returnPath)),
+                ),
+              ),
+            );
+          }),
+        ),
+        h.aside.class('panel').attr('aria-label', 'Review panel').children(
+          selected ? inspector(h, model, selected, variantName)
+            : h.p('Choose ', h.strong('Select element'), ', then click any element in a preview. Use the breadcrumb to select a parent element.'),
+          changesView(h, model),
+        ),
+      ),
+    );
+  },
+});
+
+const url = new URL(window.location.href);
+void launchApplication(BrowserHost.mount(ReviewBoard, {
+  base: url.origin + '/', initial: readBoard(url), changes: loadChanges(),
+}, applicationRoot()), import.meta.hot);
+
+if (import.meta.hot) import.meta.hot.accept();

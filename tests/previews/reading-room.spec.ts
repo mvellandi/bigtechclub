@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect, test } from '../support/browser';
 
 const entry = '/club-web/?variant=reading-room';
 const firstChapter = entry + '#/book/frame';

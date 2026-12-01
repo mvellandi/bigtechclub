@@ -1,0 +1,149 @@
+// A change set collects review changes for one variant. A coding agent applies the exported set to source.
+// The handoff record shape was adapted from the Directory Studio trial (BuilderIO agent-native visual-edit handoff, MIT).
+import { Schema } from 'effect';
+
+const NullableString = Schema.NullOr(Schema.String);
+
+export const Identity = Schema.Struct({
+  reviewId: NullableString,
+  reviewKey: NullableString,
+  anchor: Schema.String,
+  path: Schema.String,
+  label: Schema.String,
+});
+
+export const Scope = Schema.Struct({
+  instances: Schema.Literals(['one', 'all']),
+  media: Schema.String,
+});
+export type Scope = typeof Scope.Type;
+
+export const Source = Schema.Struct({
+  component: NullableString,
+  file: Schema.NullOr(Schema.String),
+  line: Schema.NullOr(Schema.Int),
+  instancePath: Schema.optionalKey(Schema.String),
+});
+
+export const Viewport = Schema.Struct({ width: Schema.Int, height: Schema.Int });
+
+/** The owning instance's recorded state at selection: its encoded Model and props, and its Wire log entries. */
+export const State = Schema.Struct({
+  session: Schema.String,
+  seq: Schema.Int,
+  instance: Schema.Int,
+  path: Schema.String,
+  component: Schema.String,
+  model: Schema.Json,
+  props: Schema.Json,
+  entries: Schema.Array(Schema.Json),
+});
+
+export const Change = Schema.Struct({
+  id: Schema.String,
+  app: Schema.String,
+  variant: Schema.String,
+  variantName: Schema.String,
+  routeId: NullableString,
+  path: Schema.String,
+  url: Schema.String,
+  scenario: NullableString,
+  viewport: Viewport,
+  element: Schema.Struct({
+    ...Identity.fields,
+    selector: Schema.String,
+    text: Schema.String,
+    source: Schema.NullOr(Source),
+    state: Schema.NullOr(State),
+  }),
+  scope: Scope,
+  style: Schema.NullOr(Schema.Struct({ property: Schema.String, before: Schema.String, after: Schema.String })),
+  note: NullableString,
+  updatedAt: Schema.String,
+});
+export type Change = typeof Change.Type;
+
+export const mediaOptions = [
+  { label: 'All widths', value: '' },
+  { label: 'Phone (≤ 480 px)', value: '(max-width: 480px)' },
+  { label: 'Tablet (481–1024 px)', value: '(min-width: 481px) and (max-width: 1024px)' },
+  { label: 'Desktop (≥ 1025 px)', value: '(min-width: 1025px)' },
+];
+
+export const mediaLabel = (media: string) => mediaOptions.find(option => option.value === media)?.label ?? media;
+
+export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style'>) =>
+  [change.app, change.variant, change.element.selector, change.scope.media, change.style?.property ?? 'note'].join('|');
+
+/** Replaces the change with the same element, scope, and property, or appends a new change. */
+export function upsertChange(changes: readonly Change[], change: Change) {
+  const key = changeKey(change);
+  const index = changes.findIndex(entry => changeKey(entry) === key);
+  if (index === -1) return [...changes, change];
+  return changes.map((entry, position) => position === index ? { ...change, id: entry.id } : entry);
+}
+
+export function changesCss(changes: readonly Change[]) {
+  return changes
+    .filter(change => change.style)
+    .map(change => {
+      const rule = `${change.element.selector} { ${change.style!.property}: ${change.style!.after} !important; }`;
+      return change.scope.media ? `@media ${change.scope.media} { ${rule} }` : rule;
+    })
+    .join('\n');
+}
+
+export function createChangeSet(changes: readonly Change[]) {
+  const [first] = changes;
+  return {
+    version: 4,
+    kind: 'review-change-set',
+    app: first.app,
+    variant: first.variant,
+    variantName: first.variantName,
+    exportedAt: new Date().toISOString(),
+    instructions: [
+      `Apply every change in this set to the source of the "${first.variantName}" variant (${first.variant}) of ${first.app}.`,
+      'A change with "style" requests one CSS property value. "before" is the computed value during review. A change with "note" requests a change in words.',
+      'Find each element with element.selector on the page at "url". element.source gives the Effect UI component name and instance path.',
+      'element.state records the owning component instance when the reviewer selected the element: its encoded Model and props, and its message log entries in Wire format. Replay them with Story.fromLog(Component, element.state.entries, { path: element.state.path }) from @effect/ui/testing to reach that state, and use it in a Story or Scene test for the change.',
+      'While the same review session is open, the Effect UI DevTools MCP server can show that state: call show_entry with element.state.session and element.state.seq, then resume.',
+      'Respect the scope. "instances: one" changes only the element with that review key. "instances: all" changes every element of that review ID in this variant. "media" limits the change to those widths.',
+      'Pages and components can be shared by several variants. Change only this variant: prefer the variant\'s own files and stylesheet. If a shared file must change, keep other variants unchanged.',
+      'Do not use data-review-id, data-review-key, or data-route-id attributes in style or behavior selectors.',
+      'Group related changes into one coherent edit when they express one design intent, for example several spacing values on one element.',
+      'Run npm run typecheck, npm run build, and npm run test:previews. Add a preview test for each change that a test can check.',
+    ],
+    verify: [
+      'Open each url at its viewport width with change previews turned off on the review board. Confirm the requested values.',
+      'Confirm that other instances, other widths, and other variants keep their values unless the scope includes them.',
+    ],
+    changes: changes.map(({ app: _app, variant: _variant, variantName: _name, ...change }) => change),
+  };
+}
+
+const storageKey = 'review-board:changes';
+
+export function loadChanges(): readonly Change[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+    const changes = Schema.decodeUnknownSync(Schema.Array(Change))(value);
+    return changes.map(change => ({
+      ...change,
+      element: {
+        ...change.element,
+        source: change.element.source ? { ...change.element.source, file: null, line: null } : null,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveChanges(changes: readonly Change[]) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(changes));
+  } catch {
+    // Storage can be unavailable. The changes stay in memory and can still be exported.
+  }
+}

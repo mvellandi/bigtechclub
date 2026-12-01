@@ -2,7 +2,7 @@ import type { ExperienceManifest } from '../workspace/manifest';
 import { defaultVariant } from './default';
 import { variants } from './variants.dev';
 
-export { emptyProfileScenario } from './data-source';
+export { emptyProfileScenario } from './default';
 
 const href = './twitter/';
 
@@ -11,6 +11,8 @@ export const twitterManifest: ExperienceManifest = {
   href,
   previews: variants.map(variant => ({
     name: variant.name,
+    id: variant.id,
+    entry: href + (variant.id === defaultVariant.id ? '' : '?variant=' + encodeURIComponent(variant.id)),
     links: variant.previews.map(preview => {
       const parameters = new URLSearchParams();
       if (variant.id !== defaultVariant.id) parameters.set('variant', variant.id);

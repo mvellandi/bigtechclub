@@ -1,14 +1,15 @@
-import { directoryPreviews } from '../../directory-previews';
-import { clubRoutes } from '../../routes';
+import { directoryPreviews, memberPreviews } from '../../directory-previews';
+import { clubRoute } from '../../route-definitions';
 import type { VariantDefinition } from '../../variant';
 
 export const fieldQuestVariant = {
   id: 'field-quest',
   name: 'Field Quest',
-  routes: clubRoutes,
+  routes: clubRoute,
   previews: [
-    { label: 'Home', path: clubRoutes.home },
-    ...directoryPreviews(clubRoutes.members),
+    { label: 'Home', path: '/' },
+    ...directoryPreviews('/members'),
+    ...memberPreviews(),
   ],
-  load: () => import('./App'),
+  mount: (hot?: ImportMeta['hot']) => import('./mount').then(({ mountFieldQuest }) => mountFieldQuest(hot)),
 } satisfies VariantDefinition;

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser';
 import program from '../../src/data/fixtures/program.json' with { type: 'json' };
 import inProgress from '../../src/twitter/variants/live-desk/session-in-progress.json' with { type: 'json' };
 import recap from '../../src/twitter/variants/live-desk/session-recap.json' with { type: 'json' };

@@ -7,10 +7,16 @@ Prefer established, well-maintained libraries over custom implementations.
 ## UX workspace
 
 1. Read `central/direction.md` and `central/architecture-principles.md` before changing an app boundary.
+   Plans, decisions, and next steps are private. They are in `plan.md` in the `bigtechclub-plans` directory next to the main checkout, if it exists. The main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`. Record new plans and decisions there, not in this repository.
 2. For an app with a variant registry, define each design and its named previews in `src/<app>/variants/<id>/variant.ts`. Follow the app’s contract. Register the variant once in `variants.dev.ts`. Add journey coverage under `tests/previews/`. Change the production default only when requested.
 3. Use the document query parameter `variant` to select a design. Use `scenario` for fixture-backed states. Use the normal route and filters for states they already represent. Verify each named preview URL in a fresh tab.
 4. For parallel T3 work, give each implementer one variant directory and a review journey. Assign registry integration and the final `docs/` build to one owner.
-5. Run `npm run typecheck` and `npm run build`. After changing previews, run `npm run test:previews`. Install the test browser once with `npx playwright install chromium`. Hand back the preview URL, the checks performed, and any remaining human review.
+5. `central/verification.md` lists where each verification file is and which tool to use for each need. Run `npm run typecheck`, `npm run test`, and `npm run build`. After changing previews, run `npm run test:previews` and `npm run test:previews:production`. Install the test browser once with `npx playwright install chromium`. Hand back the preview URL, the checks performed, and any remaining human review.
+6. Before a visual change, run `npm run test:visual:baseline -- <ref>` to create the local baseline from a git ref, for example `main`. After the change, run `npm run test:visual`. Read `test-results/visual-summary.json`. Open the review image of each changed region. Each review image shows the baseline, the current screenshot, and the changed pixels in magenta. Do not commit the baseline.
+7. In preview tests, call `waitForSettled(page)` from `tests/support/browser.ts` before a screenshot or an assertion that depends on a Command. Do not use fixed waits.
+8. A preview test fails when the Effect UI message log records a `Failed` or `LayerFailed` entry. Fix the cause. Do not remove the check.
+9. Run `npm run previews:list` to get the path of every named preview.
+10. During `vite dev`, the Effect UI DevTools MCP server runs at `http://127.0.0.1:4774/mcp`. Use `find_instances`, `get_state`, `get_chain`, and `wait` to diagnose behavior before you change code.
 
 ## RESPONSE INSTRUCTIONS
 
@@ -24,9 +30,13 @@ Define specialized terms when the intended reader may not know them.
 Use numbered steps for procedures.
 State assumptions, constraints, risks, and expected results explicitly.
 
-## UI SDK
+## Effect UI
 
-Before using UI SDK, follow the ui-sdk skill if it is installed.
-Read `node_modules/@ui-sdk/react/docs/llms.txt`.
-To build a new UI SDK component, search `node_modules/@ui-sdk/react/docs/core.md` by heading.
-Read `node_modules/@ui-sdk/react/docs/rendering.md` with the core documentation.
+1. Use Effect services and Layers for data access and side effects. Decode fixtures with Effect Schema.
+2. Use Effect UI components for rendering and routing. Use Effect UI Kit for standard controls.
+3. Keep a mounted root and its router in the same Effect scope when an application has routes. Dispose the scope during Vite hot updates.
+4. Declare the supported shared routes in each Club Web variant manifest. Use the same definitions for navigation and review comparison.
+5. Read `node_modules/@effect/ui/AGENTS.md`, `node_modules/@effect/ui/README.md`, and the relevant API source before adding a component or effect. Consult `node_modules/@effect/ui-kit/src/` for control examples.
+6. Keep `@effect/ui`, `@effect/ui-kit`, and `@effect/ui-devtools` on the same immutable snapshot. Repeat the runtime and browser checks when changing the snapshot.
+7. Keep React Email within the Vite email export under `src/email`.
+8. Test component behavior with `Story`, `Scene`, and `Play` tests under `tests/unit/`. Keep Playwright for real-browser appearance, focus, and layout.

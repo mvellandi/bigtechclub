@@ -35,7 +35,7 @@ Keep reusable assets independent of the application in which they originated. Ma
 
 ## Current decisions and open questions
 
-Use TypeScript for new application boundaries. React is the current renderer. Evaluate Effect or Foldkit in a bounded experience when it has a concrete requirement.
+Use TypeScript for application boundaries. Use Effect v4 for services and Effect UI for browser rendering, state, and routing. React Email renders the static email deliverable at build time.
 
 The target system should support complete microsite variants and selected page- or component-level substitutions. The required tooling and composition contracts remain open to validation.
 

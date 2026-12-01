@@ -1,20 +1,29 @@
 import type { ExperienceManifest } from '../workspace/manifest';
 import { defaultVariant } from './default';
+import { matchClubRoute } from './route-definitions';
 import { variants } from './variants.dev';
 
 const href = './club-web/';
 
+function previewUrl(variant: string, path: string, scenario?: string) {
+  const parameters = new URLSearchParams();
+  if (variant !== defaultVariant.id) parameters.set('variant', variant);
+  if (scenario) parameters.set('scenario', scenario);
+  const query = parameters.toString();
+  return href + (query ? '?' + query : '') + (path === '/' ? '' : '#' + path);
+}
+
 export const clubWebManifest: ExperienceManifest = {
   name: 'Club Web',
   href,
-  previews: variants.map(variant => {
-    const entry = variant.id === defaultVariant.id ? href : href + '?variant=' + encodeURIComponent(variant.id);
-    return {
-      name: variant.name,
-      links: variant.previews.map(preview => ({
-        label: preview.label,
-        href: entry + (preview.path === '/' ? '' : '#' + preview.path),
-      })),
-    };
-  }),
+  previews: variants.map(variant => ({
+    name: variant.name,
+    id: variant.id,
+    entry: previewUrl(variant.id, '/'),
+    routeAt: (pathname: string) => matchClubRoute(variant.routes, pathname),
+    links: variant.previews.map(preview => ({
+      label: preview.label,
+      href: previewUrl(variant.id, preview.path, preview.scenario),
+    })),
+  })),
 };

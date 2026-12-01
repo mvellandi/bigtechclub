@@ -1,1 +1,1 @@
-export { pocketAtlasRuntime as defaultVariant } from './variants/pocket-atlas/runtime';
+export { pocketAtlasVariant as defaultVariant } from './variants/pocket-atlas/variant';

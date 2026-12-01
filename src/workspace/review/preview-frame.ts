@@ -1,0 +1,262 @@
+import { Mount, UiSchema } from '@effect/ui';
+import { Html } from '@effect/ui/html';
+import { Effect, Queue, Schema, Stream } from 'effect';
+import { Identity, Source, State, Viewport } from './change-set';
+import { editableProperties } from './properties';
+import { ancestry, describe, identify, selectorFor } from './selection';
+import type {} from '../bridge.dev';
+
+const frameStyle = `
+.dev-switcher, iframe[data-effect-ui-devtools] { display: none !important; }
+[data-review-hover] { outline: 2px dashed #e4572e !important; outline-offset: 2px; cursor: crosshair; }
+[data-review-selected] { outline: 3px solid #e4572e !important; outline-offset: 2px; }
+`;
+export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
+
+export const Selection = Schema.Struct({
+  identity: Identity,
+  routeId: Schema.NullOr(Schema.String),
+  path: Schema.String,
+  url: Schema.String,
+  scenario: Schema.NullOr(Schema.String),
+  viewport: Viewport,
+  text: Schema.String,
+  source: Schema.NullOr(Source),
+  state: Schema.NullOr(State),
+  before: Schema.Record(Schema.String, Schema.String),
+  crumbs: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String })),
+});
+const Request = Schema.Struct({ selector: Schema.String, token: Schema.Int, scroll: Schema.Boolean });
+export const FrameConfig = Schema.Struct({
+  path: Schema.NullOr(Schema.String),
+  css: Schema.String,
+  picking: Schema.Boolean,
+  selected: Schema.NullOr(Schema.String),
+  request: Schema.NullOr(Request),
+});
+export const FrameEvent = UiSchema.TaggedEnum({
+  Navigated: { path: Schema.String },
+  MissingChanged: { missing: Schema.Boolean },
+  Selected: { selection: Selection, requestToken: Schema.NullOr(Schema.Int) },
+  SelectionMissing: { requestToken: Schema.Int },
+});
+
+function upsertStyle(doc: Document, id: string, css: string) {
+  let style = doc.getElementById(id) as HTMLStyleElement | null;
+  if (!css) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = id;
+    doc.head.append(style);
+  }
+  if (style.textContent !== css) style.textContent = css;
+}
+
+function clearMarks(doc: Document, attribute: string) {
+  doc.querySelectorAll(`[${attribute}]`).forEach(node => node.removeAttribute(attribute));
+}
+
+function selectionOf(element: Element): typeof Selection.Type {
+  const doc = element.ownerDocument;
+  const win = doc.defaultView!;
+  const sheet = (doc.getElementById('review-draft') as HTMLStyleElement | null)?.sheet;
+  const wasDisabled = sheet?.disabled ?? false;
+  if (sheet) sheet.disabled = true;
+  const computed = win.getComputedStyle(element);
+  const before = Object.fromEntries(editableProperties.map(property => [property, computed.getPropertyValue(property)]));
+  if (sheet) sheet.disabled = wasDisabled;
+
+  const frame = win.workspaceBridge;
+  const owner = frame?.ownerAt(frame.root, element);
+  return {
+    identity: identify(element),
+    routeId: doc.querySelector('main[data-route-id]')?.getAttribute('data-route-id') ?? null,
+    path: pathOf(win),
+    url: win.location.href,
+    scenario: new URLSearchParams(win.location.search).get('scenario'),
+    viewport: { width: win.innerWidth, height: win.innerHeight },
+    text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    source: owner ? { component: owner.component, instancePath: owner.path, file: null, line: null } : null,
+    state: owner && frame ? frame.stateOf(owner.instance) as typeof State.Type | null : null,
+    before,
+    crumbs: ancestry(element).map(node => ({ selector: selectorFor(identify(node), 'one'), label: describe(node) })),
+  };
+}
+
+function eventElement(event: globalThis.Event) {
+  const target = event.target;
+  return target && 'closest' in target ? target as Element : null;
+}
+
+function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emit: (event: typeof FrameEvent.Type) => void) {
+  let config = initial;
+  let apply = () => {};
+  let detach = () => {};
+  let finishedRequest: number | undefined;
+
+  function attach() {
+    const win = frame.contentWindow;
+    const doc = frame.contentDocument;
+    if (!win || !doc?.body || doc.URL === 'about:blank') return;
+    detach();
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let lastInput = -Infinity;
+    let sentPath: string | null = null;
+    let missing: boolean | undefined;
+    let observedRequest: number | undefined;
+    let deadline = 0;
+    let timer: number | undefined;
+    upsertStyle(doc, 'review-board', frameStyle);
+
+    function follow() {
+      const path = pathOf(win!);
+      if (performance.now() - lastInput < 1500 && path !== config.path && path !== sentPath) {
+        emit(FrameEvent.Navigated({ path }));
+      }
+    }
+
+    const restore = (['pushState', 'replaceState'] as const).map(method => {
+      const original = win.history[method];
+      win.history[method] = (...args: Parameters<History['pushState']>) => {
+        original.apply(win.history, args);
+        follow();
+      };
+      return () => { win.history[method] = original; };
+    });
+
+    const check = () => {
+      const absent = Boolean(doc.querySelector('[data-review-id="not-found"]'));
+      if (absent !== missing) {
+        missing = absent;
+        emit(FrameEvent.MissingChanged({ missing: absent }));
+      }
+    };
+
+    const requestSelection = () => {
+      window.clearTimeout(timer);
+      const request = config.request;
+      if (!request || request.token === finishedRequest) return;
+      if (observedRequest !== request.token) {
+        observedRequest = request.token;
+        deadline = performance.now() + 5000;
+      }
+      const node = pathOf(win) === config.path ? doc.querySelector(request.selector) : null;
+      if (node) {
+        finishedRequest = request.token;
+        if (request.scroll) node.scrollIntoView({ block: 'center' });
+        emit(FrameEvent.Selected({ selection: selectionOf(node), requestToken: request.token }));
+      } else if (performance.now() < deadline) {
+        timer = window.setTimeout(requestSelection, 100);
+      } else {
+        finishedRequest = request.token;
+        emit(FrameEvent.SelectionMissing({ requestToken: request.token }));
+      }
+    };
+
+    let previousSelection: string | null | undefined;
+    apply = () => {
+      upsertStyle(doc, 'review-draft', config.css);
+      if (!config.picking) clearMarks(doc, 'data-review-hover');
+      if (previousSelection !== config.selected) {
+        previousSelection = config.selected;
+        clearMarks(doc, 'data-review-selected');
+        if (config.selected && pathOf(win) === config.path) {
+          doc.querySelector(config.selected)?.setAttribute('data-review-selected', '');
+        }
+      }
+      if (config.path !== sentPath) {
+        sentPath = config.path;
+        if (config.path !== null && pathOf(win) !== config.path) {
+          lastInput = -Infinity;
+          win.location.hash = config.path;
+        }
+      }
+      requestSelection();
+    };
+
+    for (const type of ['pointerdown', 'keydown']) {
+      doc.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, signal });
+    }
+    win.addEventListener('popstate', follow, { signal });
+    win.addEventListener('hashchange', follow, { signal });
+    doc.addEventListener('click', event => {
+      if (!config.picking || config.path === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const node = eventElement(event);
+      if (node) emit(FrameEvent.Selected({ selection: selectionOf(node), requestToken: null }));
+    }, { capture: true, signal });
+    doc.addEventListener('mouseover', event => {
+      if (!config.picking || config.path === null) return;
+      const node = eventElement(event);
+      if (!node) return;
+      clearMarks(doc, 'data-review-hover');
+      node.setAttribute('data-review-hover', '');
+    }, { signal });
+
+    const observer = new MutationObserver(check);
+    observer.observe(doc.body, { childList: true, subtree: true });
+    detach = () => {
+      listeners.abort();
+      observer.disconnect();
+      window.clearTimeout(timer);
+      restore.forEach(reset => reset());
+    };
+    apply();
+    check();
+  }
+
+  frame.addEventListener('load', attach);
+  if (frame.contentDocument?.readyState === 'complete') attach();
+  return {
+    update(next: typeof FrameConfig.Type) {
+      config = next;
+      apply();
+    },
+    close() {
+      frame.removeEventListener('load', attach);
+      detach();
+    },
+  };
+}
+
+const observe = Mount.makeStream('ReviewPreviewFrame', { args: FrameConfig },
+  (frame: HTMLIFrameElement, initial, changes) => Stream.callback<typeof FrameEvent.Type>(queue =>
+    Effect.gen(function* () {
+      const connection = yield* Effect.acquireRelease(
+        Effect.sync(() => connect(frame, initial, event => Queue.offerUnsafe(queue, event))),
+        connection => Effect.sync(() => connection.close()),
+      );
+      yield* Stream.runForEach(changes, next => Effect.sync(() => connection.update(next)));
+    }),
+  ),
+);
+
+export const PreviewFrame = Html.component({
+  name: 'PreviewFrame',
+  props: Schema.Struct({
+    title: Schema.String,
+    src: Schema.String,
+    width: Schema.Int,
+    height: Schema.Int,
+    scale: Schema.Finite,
+    inert: Schema.Boolean,
+    config: FrameConfig,
+  }),
+  model: Schema.String,
+  message: FrameEvent,
+  events: FrameEvent,
+}).make({
+  init: ({ props }) => props.src,
+  update: ($, event) => $.emit(event),
+  view: (h, src) => {
+    const { title, width, height, scale, inert, config } = h.props;
+    return h.iframe.attrs({ title, src, inert: inert ? '' : undefined })
+      .style({ width: `${width}px`, height: `${height}px`, transform: `scale(${scale})` })
+      .onMount(observe(config));
+  },
+});

@@ -1,3 +1,4 @@
+import { longProfileScenario } from '../data/scenarios';
 import type { VariantPreview } from './variant';
 
 export const directoryScenarios = [
@@ -19,4 +20,12 @@ export function directoryScenarioName(search: string) {
   }
   filters.sort();
   return directoryScenarios.find(scenario => scenario.query === filters.toString())?.label;
+}
+
+export function memberPreviews(): VariantPreview[] {
+  const path = '/members/mina-rao';
+  return [
+    { label: 'Member profile', path },
+    { label: 'Long member profile', path, scenario: longProfileScenario },
+  ];
 }

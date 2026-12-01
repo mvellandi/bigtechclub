@@ -1,0 +1,274 @@
+import { readFile } from 'node:fs/promises';
+import { Story } from '@effect/ui/testing';
+import { type FrameLocator, type Page } from '@playwright/test';
+import { MemberCard } from '../../src/ui/content';
+import { expect, test, waitForSettled } from '../support/browser';
+
+const board = '/review/?variants=pocket-atlas,field-quest&width=390';
+
+function frame(page: Page, variant: string, width = 390) {
+  return page.frameLocator(`iframe[title="${variant} at ${width} px"]`);
+}
+
+function style(frame: FrameLocator, selector: string, property: string) {
+  return frame.locator(selector).first().evaluate((node, name) => getComputedStyle(node).getPropertyValue(name), property);
+}
+
+const mina = '[data-review-key="mina-rao"]';
+const luca = '[data-review-key="luca-meyer"]';
+
+async function selectCard(page: Page, variant: string, card = mina) {
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await frame(page, variant).locator(card).click();
+  const key = card.match(/"(.+)"/)![1];
+  await page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: `member-card (${key})` }).click();
+}
+
+test('the journey Home, Directory, Member profile, Back stays aligned across variants', async ({ page }) => {
+  await page.goto(board);
+  const pocketAtlas = frame(page, 'Pocket Atlas');
+  const fieldQuest = frame(page, 'Field Quest');
+  await pocketAtlas.getByRole('main').getByRole('link', { name: 'Find members' }).click();
+  await expect(fieldQuest.getByRole('heading', { name: 'Member directory' })).toBeVisible();
+  await expect(page).toHaveURL(/path=%2Fmembers/);
+
+  await fieldQuest.getByRole('link', { name: 'Mina Rao' }).click();
+  await expect(pocketAtlas.getByRole('heading', { name: 'Mina Rao' })).toBeVisible();
+  await expect(page.getByRole('status').first()).toHaveText('/members/mina-rao');
+
+  await pocketAtlas.getByRole('link', { name: 'Member directory' }).click();
+  await expect(fieldQuest.getByRole('heading', { name: 'Member directory' })).toBeVisible();
+});
+
+test('an inspector edit changes only the selected instance in the selected variant', async ({ page }) => {
+  await page.goto(board + '&path=/members');
+  const fieldQuest = frame(page, 'Field Quest');
+  const pocketAtlas = frame(page, 'Pocket Atlas');
+  await expect(pocketAtlas.getByRole('link', { name: 'Mina Rao' })).toBeVisible();
+  const original = await style(fieldQuest, mina, 'padding-top');
+  const atlasOriginal = await style(pocketAtlas, mina, 'padding-top');
+
+  await selectCard(page, 'Field Quest');
+  await expect(page.getByLabel('Inspector')).toContainText('MemberCard');
+  await expect(page.getByLabel('Inspector')).toContainText('/MemberCard[mina-rao]');
+  await expect(page.getByRole('textbox', { name: 'Padding top', exact: true })).toHaveValue(original);
+
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('28px');
+  await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe('28px');
+  expect(await style(fieldQuest, mina, 'padding-bottom')).toBe(original);
+  expect(await style(fieldQuest, luca, 'padding-top')).toBe(original);
+  expect(await style(pocketAtlas, mina, 'padding-top')).toBe(atlasOriginal);
+
+  const changes = page.getByRole('region', { name: 'Field Quest changes' });
+  await expect(changes).toContainText(`padding-top ${original} → 28px`);
+
+  await page.getByLabel('Show changes in previews').uncheck();
+  await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe(original);
+  await page.getByLabel('Show changes in previews').check();
+  await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe('28px');
+
+  await page.getByRole('button', { name: 'Reset Padding top' }).click();
+  await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe(original);
+  await expect(changes).toBeHidden();
+});
+
+test('a click selects the exact element, and the scope can include every instance', async ({ page }) => {
+  await page.goto(board + '&path=/members');
+  const fieldQuest = frame(page, 'Field Quest');
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await fieldQuest.getByRole('link', { name: 'Mina Rao' }).click();
+  const path = page.getByRole('navigation', { name: 'Element path' });
+  await expect(path.getByRole('button', { name: 'a', exact: true })).toHaveAttribute('aria-current', 'true');
+  await expect(path.getByRole('button', { name: 'member-card (mina-rao)' })).toBeVisible();
+
+  await page.getByRole('radio', { name: 'The same element in every member-card in Field Quest' }).check();
+  await page.getByRole('textbox', { name: 'Font size', exact: true }).fill('31px');
+  const name = (key: string) => `[data-review-key="${key}"] .card-title a`;
+  await expect.poll(() => style(fieldQuest, name('mina-rao'), 'font-size')).toBe('31px');
+  expect(await style(fieldQuest, name('luca-meyer'), 'font-size')).toBe('31px');
+});
+
+test('a width-scoped edit applies only to matching preview widths', async ({ page }) => {
+  await page.goto(board + '&path=/members');
+  const fieldQuest = frame(page, 'Field Quest');
+  await selectCard(page, 'Field Quest');
+  await page.getByLabel('Widths').selectOption({ label: 'Desktop (≥ 1025 px)' });
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('28px');
+  await expect(page.getByRole('region', { name: 'Field Quest changes' })).toContainText('Desktop');
+  expect(await style(fieldQuest, mina, 'padding-top')).not.toBe('28px');
+});
+
+test('changes accumulate across pages, survive a reload, and export as one change set', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(board + '&path=/members');
+  await selectCard(page, 'Field Quest');
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('28px');
+
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  await frame(page, 'Field Quest').getByRole('link', { name: 'Mina Rao' }).click();
+  await expect(frame(page, 'Field Quest').getByRole('heading', { name: 'Mina Rao' })).toBeVisible();
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await frame(page, 'Field Quest').locator('[data-review-id="member-profile"]').click({ position: { x: 4, y: 4 } });
+  await page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: 'member-profile (mina-rao)' }).click();
+  await page.getByRole('textbox', { name: 'Gap', exact: true }).fill('3rem');
+  await page.getByLabel('Note').fill('Move the avatar above the name at phone width.');
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status')).toHaveText('Note saved.');
+
+  await page.reload();
+  const changes = page.getByRole('region', { name: 'Field Quest changes' });
+  await expect(changes.getByRole('listitem')).toHaveCount(3);
+
+  await changes.getByRole('button', { name: 'Copy change set' }).click();
+  await waitForSettled(page);
+  const set = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(set).toMatchObject({ version: 4, kind: 'review-change-set', variant: 'field-quest', app: 'Club Web' });
+  expect(set.changes.map((change: { path: string }) => change.path)).toEqual(['/members', '/members/mina-rao', '/members/mina-rao']);
+  expect(set.changes[0]).toMatchObject({
+    routeId: 'members',
+    element: {
+      reviewId: 'member-card', reviewKey: 'mina-rao', selector: '[data-review-id="member-card"][data-review-key="mina-rao"]',
+      source: { component: 'MemberCard', file: null, line: null, instancePath: expect.stringContaining('/MemberCard[mina-rao]') },
+    },
+    scope: { instances: 'one', media: '' },
+    style: { property: 'padding-top', after: '28px' },
+  });
+  expect(set.changes[2]).toMatchObject({ style: null, note: 'Move the avatar above the name at phone width.' });
+
+  // Each change records the owning instance's state. The exported log entries replay to that state.
+  const state = set.changes[0].element.state;
+  expect(state).toMatchObject({
+    component: 'MemberCard', path: set.changes[0].element.source.instancePath, seq: expect.any(Number), session: expect.any(String),
+  });
+  expect(state.entries.length).toBeGreaterThan(0);
+  const replay = Story.fromLog(MemberCard, state.entries, { path: state.path });
+  expect(replay.divergence).toBeUndefined();
+  expect(replay.props.member.slug).toBe('mina-rao');
+  expect(set.changes[1].element.state).toMatchObject({ component: 'MemberPage' });
+
+  const received = page.waitForEvent('download');
+  await changes.getByRole('button', { name: 'Download' }).click();
+  const download = await received;
+  expect(download.suggestedFilename()).toMatch(/^field-quest-changes-\d{4}-\d{2}-\d{2}\.json$/);
+  const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
+  expect(exported.changes).toEqual(set.changes);
+
+  // Choosing a change opens its page and selects its element.
+  await changes.getByRole('button', { name: 'member-card (mina-rao)', exact: true }).click();
+  await expect(page).toHaveURL(/path=%2Fmembers&|path=%2Fmembers$/);
+  await expect(page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: 'member-card (mina-rao)' })).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByRole('textbox', { name: 'Padding top', exact: true })).toHaveValue('28px');
+});
+
+test('a preview with a scenario opens the same state in the board and in a fresh tab', async ({ page, context }) => {
+  await page.goto(board);
+  await page.getByLabel('Start from').selectOption({ label: 'Long member profile' });
+  await expect(page).toHaveURL(/scenario=long-profile/);
+  for (const variant of ['Pocket Atlas', 'Field Quest']) {
+    await expect(frame(page, variant).getByRole('heading', { name: 'Mina Rao-Lindqvist Abernathy' })).toBeVisible();
+  }
+
+  const reopened = await context.newPage();
+  await reopened.goto(page.url());
+  await expect(frame(reopened, 'Field Quest').getByRole('heading', { name: 'Mina Rao-Lindqvist Abernathy' })).toBeVisible();
+
+  const href = await page.getByRole('link', { name: 'Open in tab' }).last().getAttribute('href');
+  const tab = await context.newPage();
+  await tab.goto(href!);
+  await expect(tab.getByRole('heading', { name: 'Mina Rao-Lindqvist Abernathy' })).toBeVisible();
+});
+
+test('a route that only some variants have gives them focus and puts the others on standby', async ({ page }) => {
+  await page.goto('/review/?variants=pocket-atlas,reading-room&width=390&path=/');
+  const pocketAtlas = frame(page, 'Pocket Atlas');
+  const readingRoom = page.locator('iframe[title="Reading Room at 390 px"]');
+  await expect(readingRoom.contentFrame().getByRole('heading', { level: 1 })).toBeVisible();
+
+  await pocketAtlas.getByRole('main').getByRole('link', { name: 'Find members' }).click();
+  await expect(pocketAtlas.getByRole('heading', { name: 'Member directory' })).toBeVisible();
+  const standby = page.getByRole('note', { name: 'Reading Room standby' });
+  await expect(standby).toContainText('Reading Room has no page for this route.');
+  await expect(page.getByRole('status').first()).toContainText('focus: Pocket Atlas');
+  // The board sends no navigation to a variant on standby.
+  expect(await readingRoom.evaluate(node => (node as HTMLIFrameElement).contentWindow!.location.hash)).toBe('#/');
+
+  await standby.getByRole('button', { name: 'Return all variants to /' }).click();
+  await expect(standby).toBeHidden();
+  await expect(pocketAtlas.getByRole('heading', { name: 'Member directory' })).toBeHidden();
+});
+
+test('a variant without the record for a shared route waits on standby', async ({ page }) => {
+  await page.goto(board + '&path=/members/mina-rao');
+  const fieldQuest = page.locator('iframe[title="Field Quest at 390 px"]');
+  await expect(fieldQuest.contentFrame().getByRole('heading', { name: 'Mina Rao' })).toBeVisible();
+
+  // Simulate a variant whose data has no record for this page.
+  await fieldQuest.evaluate(node => {
+    const doc = (node as HTMLIFrameElement).contentDocument!;
+    const marker = doc.createElement('div');
+    marker.dataset.reviewId = 'not-found';
+    marker.id = 'test-not-found';
+    doc.querySelector('main')!.append(marker);
+  });
+  const standby = page.getByRole('note', { name: 'Field Quest standby' });
+  await expect(standby).toContainText('Field Quest has no record for this page.');
+  await expect(page.getByRole('status').first()).toContainText('focus: Pocket Atlas');
+
+  await fieldQuest.evaluate(node => (node as HTMLIFrameElement).contentDocument!.getElementById('test-not-found')!.remove());
+  await expect(standby).toBeHidden();
+});
+
+test('a redirect in a following variant does not move the leading variant', async ({ page }) => {
+  await page.goto('/review/?variants=pocket-atlas,reading-room&width=390&path=/');
+  const pocketAtlas = frame(page, 'Pocket Atlas');
+  await pocketAtlas.getByRole('main').getByRole('link', { name: 'Read the book' }).first().click();
+  await expect(page).toHaveURL(/path=%2Fbook/);
+  // Reading Room redirects /book to its contents page. Pocket Atlas stays on /book.
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/path=%2Fbook/);
+  expect(await page.locator('iframe[title="Pocket Atlas at 390 px"]').evaluate(node => (node as HTMLIFrameElement).contentWindow!.location.hash)).toBe('#/book');
+});
+
+test('the Twitter profile variants can be compared and inspected', async ({ page }) => {
+  await page.goto('/review/');
+  await page.getByLabel('App').selectOption('Twitter profile');
+  const profile = frame(page, 'Profile');
+  await expect(profile.getByRole('heading', { name: 'Big Tech Club', exact: true })).toBeVisible();
+  await expect(frame(page, 'Live Desk').locator('body')).not.toBeEmpty();
+
+  await page.getByLabel('Start from').selectOption({ label: 'No posts' });
+  await expect(page).toHaveURL(/scenario=empty-profile/);
+
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await frame(page, 'Profile').getByRole('heading', { name: 'Big Tech Club', exact: true }).click();
+  await expect(page.getByLabel('Inspector')).toContainText('This element only');
+  await page.getByRole('textbox', { name: 'Color', exact: true }).fill('rgb(200, 0, 0)');
+  await expect.poll(() => style(frame(page, 'Profile'), 'h1, h2', 'color')).toBe('rgb(200, 0, 0)');
+});
+
+for (const width of [390, 1280]) {
+  test(`the board has no horizontal overflow in a ${width} px window`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/review/?variants=pocket-atlas,field-quest&width=1280');
+    await expect(frame(page, 'Field Quest', 1280).getByRole('heading', { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test('the inspector resolves member ownership again after a preview remount', async ({ page }) => {
+  await page.goto(board + '&path=/members');
+  const preview = (width: number) => page.locator(`iframe[title="Field Quest at ${width} px"]`);
+  const select = async (width: number) => {
+    await page.getByRole('button', { name: 'Select element' }).click();
+    await preview(width).contentFrame().locator(mina).click({ position: { x: 4, y: 4 } });
+    await expect(page.getByLabel('Inspector')).toContainText('/MemberCard[mina-rao]');
+    return preview(width).evaluate((element: HTMLIFrameElement) => element.contentWindow?.workspaceBridge?.root.session);
+  };
+  const first = await select(390);
+  expect(first).toBeTruthy();
+  await page.getByRole('radio', { name: '768 px' }).check();
+  await expect(preview(390)).toHaveCount(0);
+  const second = await select(768);
+  expect(second).toBeTruthy();
+  expect(second).not.toBe(first);
+});

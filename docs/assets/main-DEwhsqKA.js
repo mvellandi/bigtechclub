@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./entry-DrVqnUZZ.js","./rolldown-runtime-DK3Fl9T5.js","./Schema-C6fKNUW_.js","./preload-helper-DIbePYYx.js","./entry-B7RWT9Mp.css"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper-DIbePYYx.js";e(()=>import(`./entry-DrVqnUZZ.js`).then(e=>e.t),__vite__mapDeps([0,1,2,3,4]),import.meta.url);

@@ -1,5 +1,5 @@
-import type { ComponentType } from 'react';
-import type { Profile, ProfileDataSource } from './data-source';
+import type { Component } from '@effect/ui';
+import type { Profile } from '../data/domain';
 
 export interface VariantPreview {
   label: string;
@@ -7,9 +7,9 @@ export interface VariantPreview {
 }
 
 export interface VariantDefinition {
-  id: string;
+  id: 'profile' | 'live-desk';
   name: string;
-  source: ProfileDataSource;
   previews: readonly VariantPreview[];
-  load: () => Promise<{ default: ComponentType<{ profile: Profile }> }>;
+  component: Component.Lazy<{ readonly profile: typeof Profile.Type }, never>;
+  fixture: (scenario: string | null) => unknown;
 }

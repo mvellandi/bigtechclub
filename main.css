@@ -1,5 +1,11 @@
-@layer ui-sdk;
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+
+/* Scan only application sources, so documentation and tests do not change the built CSS. */
+@source "./src";
+@source "./index.html";
+@source "./club-web/index.html";
+@source "./twitter/index.html";
+@source "./review/index.html";
 
 @theme inline {
   --color-background: var(--background);
@@ -113,7 +119,7 @@ main { flex: 1; padding-block: clamp(2.25rem, 5vw, 5rem) var(--space-section); }
 .theme-switcher button { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted-foreground); }
 .theme-switcher button[aria-pressed='true'] { background: var(--secondary); color: var(--primary); }
 .theme-switcher svg { width: 1rem; height: 1rem; }
-.mobile-menu-trigger { display: none; }
+.action-button.mobile-menu-trigger { display: none; }
 .mobile-menu { width: min(24rem, calc(100vw - 2rem)); padding: 1.5rem; border: var(--border-width) solid var(--border); border-radius: var(--radius-lg); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--component-shadow); }
 .mobile-menu nav { display: grid; gap: 0.25rem; margin-top: 1.25rem; }
 .mobile-menu nav a { padding: 0.75rem; border-radius: var(--radius-sm); font: 1.5rem var(--font-serif); text-decoration: none; }
@@ -313,7 +319,7 @@ main { flex: 1; padding-block: clamp(2.25rem, 5vw, 5rem) var(--space-section); }
   :root { --header-height: 4.4rem; }
   h1 { font-size: clamp(2.9rem, 14vw, 4.8rem); }
   .desktop-nav { display: none; }
-  .mobile-menu-trigger { display: inline-flex; }
+  .action-button.mobile-menu-trigger { display: inline-flex; }
   .header-actions { gap: 0.4rem; }
   .split-feature, .broadcast { grid-template-columns: 1fr; }
   .member-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -343,3 +349,19 @@ main { flex: 1; padding-block: clamp(2.25rem, 5vw, 5rem) var(--space-section); }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+.action-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+  font-weight: 600;
+  transition: background-color .15s, color .15s, border-color .15s, transform .15s;
+}
+.action-button:disabled { pointer-events: none; opacity: 0.5; }
+.action-button svg { pointer-events: none; flex-shrink: 0; }
+.mobile-menu-viewport { position: fixed; inset: 0; display: grid; place-items: center; }
+.mobile-menu { position: relative; }
+.select-positioner { z-index: 60; }

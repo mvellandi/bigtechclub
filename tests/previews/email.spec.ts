@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/browser';
 import book from '../../src/data/fixtures/book.json' with { type: 'json' };
 
 test('chapter email previews the published files and links to the chapter', async ({ page, request }) => {

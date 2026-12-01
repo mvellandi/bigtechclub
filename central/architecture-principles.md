@@ -11,7 +11,7 @@ scope: static-applications-and-independent-visual-assets
 
 Keep the main application deployable as static files on GitHub Pages. Use Vite and publish the build to `docs/`. Preserve the required HTML entry points and CNAME content.
 
-Use local JSON fixtures behind small asynchronous data-source interfaces. A future remote backend-for-frontend can implement the same interfaces. Keep private credentials and privileged operations out of browser code.
+Use local JSON fixtures behind Effect services. Decode fixture data with Effect Schema. Provide services with Layers. An application mount owns its Query cache and fixture scenario. Cache immutable fixture results for that mount and invalidate the relevant Query when a user retries. Use stable record IDs as Query arguments. Keep private credentials and privileged operations out of browser code.
 
 The development root opens the workspace launcher. The production root opens the default Club Web variation. Club Web and the mock Twitter profile have separate HTML entries.
 
@@ -37,7 +37,7 @@ Promote a local resource to the shared library when another creation needs it. U
 
 ## Existing and custom implementations
 
-Prefer shadcn with Base UI for new standard React controls. Evaluate UI SDK Core for custom interaction behavior. Keep one owner for focus, selection, and keyboard handling per control.
+Prefer Effect UI Kit for standard controls. Keep one owner for focus, selection, and keyboard handling per control.
 
 Do not create complex controls such as date pickers from scratch without a demonstrated need. Avoid implementing the same focus, keyboard, selection, or popup behavior twice.
 
@@ -47,11 +47,11 @@ Reserve custom implementation for requirements that existing resources cannot me
 
 ## Composition and development tooling
 
-Each app owns its development preview manifest. The launcher consumes a name, entry URL, and groups of labeled links. Club Web derives its groups from its variant registry. The launcher has no dependency on the app renderer or router.
+Each app owns its development preview manifest. The launcher consumes a name, entry URL, and groups of labeled links. Club Web derives its groups from its variant registry. The launcher renders these manifests with Effect UI.
 
 A variant selects a named design. A scenario selects a repeatable state. Use route parameters for existing application state. Use a development-only fixture override when the state requires different data. A preview URL should reproduce its named state in a fresh tab.
 
-Club Web compares route IDs and matched paths before offering same-page navigation between variants. A target can have its own route table. The target home remains available when routes differ.
+Club Web compares stable Effect UI route IDs before offering same-page navigation. Each variant declares its supported subset of the shared route definitions. The target home remains available when routes differ.
 
 Introduce a composition manifest when a real page needs interchangeable components. Declare a semantic slot and its contract at that point.
 
@@ -61,7 +61,19 @@ Development tooling may select microsite, page, and component variants. Keep it 
 
 Do not recreate Storybook or a general visual editor. Add tooling after multiple real variants establish the required interactions.
 
+The development review board (`/review/`) reads the launcher manifests. A preview group that declares an `id` and an `entry` can appear on the board. Mark reviewable elements with `data-review-id` (the element kind) and, for repeated instances, `data-review-key` (a stable data key such as a member slug). Mark the main element with `data-route-id`. Mark a page state for a missing record with `data-review-id="not-found"`. These attributes are stable review identities. Do not use them for styling or behavior.
+
+A manifest group can also declare `routeAt`, which maps a path to the variant's route ID. The board uses it to give focus only to variants that have the route.
+
+The board edits a fixed set of longhand CSS properties in the previews and records them, with notes, as a change set. It never writes source files. A coding agent applies an exported change set. See `central/review-board.md`.
+
 ## Rendering, accessibility, and performance
+
+Use one Effect UI BrowserHost per browser entry. Keep Club Web's hash router and each app's Query cache in its root scope. Twitter is a single-page preview with document-query variant and scenario selection. Dispose that scope on a hot update. Use Commands for browser effects and Subscriptions for ongoing events.
+
+Pin Effect UI and Effect UI Kit to the same immutable snapshot. Verify mount, routing, controls, and iframe ownership before updating the pins. Run the production preview tests against the files in `docs/`.
+
+Vite uses React Email only to generate the static email files. Browser applications use Effect UI.
 
 Scope variant styles so that one creation cannot unintentionally change another. Remount the application when a complete microsite variant changes.
 

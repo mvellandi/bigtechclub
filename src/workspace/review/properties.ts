@@ -1,0 +1,61 @@
+// The inspector edits a fixed set of longhand CSS properties. A note covers any other change.
+
+export interface EditableProperty {
+  name: string;
+  label: string;
+  options?: string[];
+}
+
+export const propertyGroups: { name: string; properties: EditableProperty[] }[] = [
+  {
+    name: 'Layout',
+    properties: [
+      { name: 'display', label: 'Display', options: ['block', 'flex', 'grid', 'inline', 'inline-block', 'inline-flex', 'none'] },
+      { name: 'flex-direction', label: 'Direction', options: ['row', 'column', 'row-reverse', 'column-reverse'] },
+      { name: 'align-items', label: 'Align items', options: ['stretch', 'start', 'center', 'end', 'baseline'] },
+      { name: 'justify-content', label: 'Justify content', options: ['start', 'center', 'end', 'space-between', 'space-around'] },
+      { name: 'gap', label: 'Gap' },
+      { name: 'text-align', label: 'Text align', options: ['start', 'center', 'end', 'justify'] },
+    ],
+  },
+  {
+    name: 'Spacing',
+    properties: [
+      { name: 'padding-top', label: 'Padding top' },
+      { name: 'padding-right', label: 'Padding right' },
+      { name: 'padding-bottom', label: 'Padding bottom' },
+      { name: 'padding-left', label: 'Padding left' },
+      { name: 'margin-top', label: 'Margin top' },
+      { name: 'margin-bottom', label: 'Margin bottom' },
+    ],
+  },
+  {
+    name: 'Size',
+    properties: [
+      { name: 'width', label: 'Width' },
+      { name: 'max-width', label: 'Max width' },
+      { name: 'height', label: 'Height' },
+    ],
+  },
+  {
+    name: 'Text',
+    properties: [
+      { name: 'font-size', label: 'Font size' },
+      { name: 'font-weight', label: 'Font weight', options: ['300', '400', '500', '600', '700', '800'] },
+      { name: 'line-height', label: 'Line height' },
+      { name: 'letter-spacing', label: 'Letter spacing' },
+      { name: 'color', label: 'Color' },
+    ],
+  },
+  {
+    name: 'Fill and border',
+    properties: [
+      { name: 'background-color', label: 'Background' },
+      { name: 'border-width', label: 'Border width' },
+      { name: 'border-color', label: 'Border color' },
+      { name: 'border-radius', label: 'Corner radius' },
+    ],
+  },
+];
+
+export const editableProperties = propertyGroups.flatMap(group => group.properties.map(property => property.name));

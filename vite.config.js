@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import react from '@vitejs/plugin-react';
+import { DevToolsVite } from '@effect/ui-devtools/node';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
@@ -9,7 +9,8 @@ const projectRoot = import.meta.dirname;
 
 export default defineConfig({
   base: './',
-  plugins: [react(), tailwindcss(), emailExports()],
+  // Starts the Effect UI DevTools MCP server during `vite dev` only. The bridge mounts the overlay.
+  plugins: [tailwindcss(), emailExports(), DevToolsVite.plugin({ overlay: false, hot: false })],
   publicDir: 'public',
   resolve: {
     alias: {
