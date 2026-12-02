@@ -11,5 +11,5 @@ export const pocketAtlasVariant = {
     ...directoryPreviews('/members'),
     ...memberPreviews(),
   ],
-  mount: (hot?: ImportMeta['hot']) => import('../../mount').then(({ mountClub }) => mountClub('pocket-atlas', hot)),
+  mount: (hot?: ImportMeta['hot']) => import('./mount').then(({ mountPocketAtlas }) => mountPocketAtlas(hot)),
 } satisfies VariantDefinition;

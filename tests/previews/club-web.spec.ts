@@ -1,8 +1,8 @@
 import { expect, test } from '../support/browser';
 
 const variants = [
-  { name: 'Pocket Atlas', entry: '/club-web/' },
-  { name: 'Field Quest', entry: '/club-web/?variant=field-quest' },
+  { name: 'Pocket Atlas', entry: '/club-web/', memberCardRadius: '20px' },
+  { name: 'Field Quest', entry: '/club-web/?variant=field-quest', memberCardRadius: '22.4px' },
 ];
 
 for (const variant of variants) {
@@ -16,6 +16,8 @@ for (const variant of variants) {
     await expect(page.getByRole('main').getByRole('status')).toHaveText('2 members');
     await expect(page.getByRole('link', { name: 'Mina Rao' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Luca Meyer' })).toBeVisible();
+    const radii = await page.locator('.member-card').evaluateAll(cards => cards.map(card => getComputedStyle(card).borderRadius));
+    expect(radii).toEqual([variant.memberCardRadius, variant.memberCardRadius]);
   });
 
   test(`${variant.name} directory shows an empty result`, async ({ page }) => {

@@ -21,6 +21,7 @@ test('direct production hash routes load and keep their search on reload', async
 
   await page.goto('/club-web/#/members?place=Berlin');
   await expect(page.getByRole('main').getByRole('status')).toHaveText('2 members');
+  await expect(page.locator('.member-card').first()).toHaveCSS('border-radius', '20px');
   await page.getByRole('link', { name: 'Mina Rao' }).click();
   await expect(page.getByRole('heading', { name: 'Mina Rao', exact: true })).toBeVisible();
   await page.goBack();
