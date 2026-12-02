@@ -50,6 +50,8 @@ export const Message = UiSchema.TaggedEnum({
   SubmitChanges: { variant: Schema.NullOr(Schema.String) },
   AuthorizeProposal: { request: RequestRecord },
   QueueChanged: {},
+  /** Sends every waiting queued request to the agent as one batch. */
+  SendToAgent: {},
   WithdrawRequest: { ref: Reference },
   EditRequest: { request: RequestRecord },
   RequestReopened: { changes: Schema.Array(Change) },

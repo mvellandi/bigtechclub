@@ -52,6 +52,8 @@ export const QueueView = Schema.Struct({
   commit: Commit,
   /** Tested commits of applied requests that the checkout includes. */
   included: Schema.Array(Commit),
+  /** Queued revisions (`id:revision`) already sent to the agent with Send to agent. */
+  sent: Schema.Array(NonEmpty),
   requests: Schema.Array(RequestRecord),
 });
 export type QueueView = typeof QueueView.Type;
@@ -94,6 +96,8 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('submit'), submission: Submission }),
   Schema.Struct({ type: Schema.Literal('claim'), ref: Reference }),
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
+  /** Sends the waiting queued requests to the agent as one batch. */
+  Schema.Struct({ type: Schema.Literal('dispatch') }),
   /** Replaces a unique string literal in a source file that the variants scope owns. See saveText in text-source.ts. */
   Schema.Struct({ type: Schema.Literal('saveText'), variant: NonEmpty, variants: TextVariants, before: NonEmpty, after: NonEmpty }),
   Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),

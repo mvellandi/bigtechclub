@@ -25,8 +25,10 @@ async function readOperation(req: IncomingMessage) {
   return decode(Operation, body);
 }
 
+const revisionKey = (request: RequestRecord) => `${request.id}:${request.revision}`;
+
 export function queueService({
-  store, commit, includes, loadPreviewValidator, saveText, changed = () => {}, submitted = () => {},
+  store, commit, includes, loadPreviewValidator, saveText, changed = () => {}, dispatch = () => {},
 }: {
   store: () => ReturnType<typeof openQueue>;
   commit: () => string;
@@ -37,9 +39,12 @@ export function queueService({
   saveText: (edit: { variant: string; variants: 'this' | 'all'; before: string; after: string }) => Promise<string>;
   /** Runs after an operation that changes the queue. */
   changed?: () => void;
-  /** Runs once for each new request revision that an agent can claim. */
-  submitted?: (request: RequestRecord) => void;
+  /** Tells the agent that a batch of requests waits. Runs once per Send to agent. */
+  dispatch?: (count: number) => void;
 }) {
+  // Revisions sent to the agent since the server started. After a restart, queued requests wait again.
+  const sent = new Set<string>();
+
   async function handle(req: IncomingMessage) {
     const { host, origin } = req.headers;
     const port = req.socket.localPort;
@@ -69,22 +74,20 @@ export function queueService({
         const requests = queue.list();
         const tested = new Set(requests.flatMap(request => request.status === 'applied' && request.report?.status === 'applied'
           ? [request.report.evidence.commit] : []));
-        return { commit: commit(), included: [...tested].filter(includes), requests };
+        const queued = new Set(requests.filter(request => request.status === 'queued').map(revisionKey));
+        return { commit: commit(), included: [...tested].filter(includes), sent: [...sent].filter(key => queued.has(key)), requests };
       }
       case 'list':
         return queue.list().filter(request => request.status === 'queued');
       case 'submit': {
         const validatePreview = await loadPreviewValidator();
-        let fresh = false;
         const request = queue.submit(operation.submission, submission => {
           if (submission.baseCommit !== commit()) throw new QueueError('The checkout changed. Reload the board and submit again.', 409);
           if (submission.changes.some(change => change.sourceCommit !== undefined && !includes(change.sourceCommit))) {
             throw new QueueError('A change was recorded on a commit that this checkout does not include. Select its element again.', 409);
           }
           for (const change of submission.changes) validatePreview(submission.app, submission.variant, change.url);
-          fresh = true;
         });
-        if (fresh && request.status === 'queued') submitted(request);
         return request;
       }
       case 'claim':
@@ -101,6 +104,13 @@ export function queueService({
           }
           for (const preview of previews) validatePreview?.(submission.app, preview.variant, preview.url);
         });
+      }
+      case 'dispatch': {
+        const waiting = queue.list().filter(request => request.status === 'queued' && !sent.has(revisionKey(request)));
+        if (!waiting.length) throw new QueueError('No request is waiting for the agent.', 409);
+        waiting.forEach(request => sent.add(revisionKey(request)));
+        dispatch(waiting.length);
+        return { sent: waiting.length };
       }
       case 'saveText': {
         const { type: _type, ...edit } = operation;

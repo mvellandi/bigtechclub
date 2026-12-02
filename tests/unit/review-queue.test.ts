@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { queuePath, type Operation, type RequestRecord, type Submission } from '../../src/workspace/review/queue/protocol.ts';
+import { queuePath, type Operation, type QueueView, type RequestRecord, type Submission } from '../../src/workspace/review/queue/protocol.ts';
 import { queueService } from '../../src/workspace/review/queue/service.ts';
 import { openQueue } from '../../src/workspace/review/queue/store.ts';
 
@@ -41,7 +41,7 @@ async function start() {
   const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
   const handle = queueService({
     store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {}, saveText: async () => '',
-    changed: () => events.push('changed'), submitted: request => events.push('submitted ' + request.revision),
+    changed: () => events.push('changed'), dispatch: count => events.push('dispatch ' + count),
   });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));
   services.push({ server, queue });
@@ -167,7 +167,7 @@ test('rejects invalid snapshots and cross-origin requests', async () => {
   expect((await client.post({ type: 'submit', submission }, { 'sec-fetch-site': 'same-site' })).status).toBe(403);
   expect((await client.post({ type: 'submit', submission: { ...submission, changes: [] } })).status).toBe(400);
   expect((await client.post({ type: 'submit', submission: { ...submission, baseCommit: testedCommit } })).status).toBe(409);
-  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, included: [], requests: [] });
+  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, included: [], sent: [], requests: [] });
 });
 
 test('a draft recorded on an earlier commit of the checkout can be submitted', async () => {
@@ -181,16 +181,22 @@ test('a draft recorded on an earlier commit of the checkout can be submitted', a
   expect(await submit(client, input)).toMatchObject({ status: 'queued', submission: { baseCommit } });
 });
 
-test('writes announce a change and each new claimable revision is submitted once', async () => {
+test('writes announce a change, and Send to agent sends each waiting revision once as a batch', async () => {
   const client = await start();
   const request = await submit(client);
   await submit(client);
   await client.post({ type: 'list' });
   await client.post({ type: 'history' });
   const proposal = await submit(client, { ...submission, key: 'proposal', authorization: 'proposal' });
-  await claim(client, request);
   expect(proposal.status).toBe('proposed');
-  expect(events).toEqual(['submitted 1', 'changed', 'changed', 'changed', 'changed']);
+  expect(events).toEqual(['changed', 'changed', 'changed']);
+
+  expect(await (await client.post({ type: 'dispatch' })).json()).toEqual({ sent: 1 });
+  expect((await client.post({ type: 'dispatch' })).status).toBe(409);
+  const view = await (await client.post({ type: 'history' })).json() as QueueView;
+  expect(view.sent).toEqual([`${request.id}:${request.revision}`]);
+  await claim(client, request);
+  expect(events).toEqual(['changed', 'changed', 'changed', 'dispatch 1', 'changed', 'changed']);
 });
 
 test('a queued or blocked request can be withdrawn, and a claimed one cannot', async () => {

@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import type { ExperienceManifest } from '../../manifest';
-import { QueueError, queueChangedEvent, reviewCommitMeta, type RequestRecord } from './protocol.ts';
+import { QueueError, queueChangedEvent, reviewCommitMeta } from './protocol.ts';
 import { loopbackHosts, queueService } from './service.ts';
 import { openQueue } from './store.ts';
 import { saveText } from './text-source.ts';
@@ -55,8 +55,8 @@ export function reviewQueuePlugin(root: string): Plugin {
     return db = openQueue(join(directory, 'queue.sqlite'));
   }
 
-  /** Tells the agent thread about a new request. The URL file is optional and stays outside the repository. */
-  function notifyAgent(request: RequestRecord) {
+  /** Tells the agent thread that a batch of requests waits. The URL file is optional and stays outside the repository. */
+  function notifyAgent(count: number) {
     if (memory) return;
     let url: string;
     try {
@@ -76,7 +76,7 @@ export function reviewQueuePlugin(root: string): Plugin {
     void fetch(target, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ event: 'review-request', id: request.id, revision: request.revision }),
+      body: JSON.stringify({ event: 'review-request', count }),
       signal: AbortSignal.timeout(10_000),
     }).then(
       response => { if (!response.ok) console.warn('[review queue] webhook answered', response.status); },
@@ -101,7 +101,7 @@ export function reviewQueuePlugin(root: string): Plugin {
         });
       }, 2000);
       server.middlewares.use(queueService({
-        store, commit, includes, submitted: notifyAgent,
+        store, commit, includes, dispatch: notifyAgent,
         saveText: async edit => saveText(root, edit),
         changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),
         loadPreviewValidator: async () => {

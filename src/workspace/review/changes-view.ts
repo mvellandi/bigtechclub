@@ -73,9 +73,14 @@ function requestsView(h: Html.H<Message>, model: Board) {
   const requests = model.queue?.requests.filter(request => request.submission.app === model.app) ?? [];
   const open = requests.filter(request => !closedStatuses.includes(request.status));
   const closed = requests.filter(request => ['verified', 'rejected', 'withdrawn'].includes(request.status));
+  const waiting = requests.filter(request => request.status === 'queued' && !model.queue?.sent.includes(`${request.id}:${request.revision}`)).length;
   return [
     h.section.class('queue-history').attr('aria-labelledby', 'requests-title').children(
       h.h2.id('requests-title').children('Requests'),
+      waiting > 0 && h.p.class('send-batch').children(
+        `${waiting} ${waiting === 1 ? 'request waits' : 'requests wait'} for the agent. `,
+        h.button.attr('type', 'button').disabled(model.queueBusy).on('click', Message.SendToAgent()).children('Send to agent'),
+      ),
       h.p.class('hint').attr('aria-live', 'polite').children(model.queueBusy ? 'Updating requests…' : model.queueStatus),
       model.queue && !open.length && h.p.class('hint').children('No open requests.'),
       groups.map(group => {

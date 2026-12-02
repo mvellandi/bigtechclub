@@ -15,6 +15,7 @@ const Action = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal('authorize'), request: RequestRecord }),
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
+  Schema.Struct({ type: Schema.Literal('dispatch') }),
   Schema.Struct({ type: Schema.Literal('verify'), ref: Reference, commit: Commit }),
   Schema.Struct({ type: Schema.Literal('reject'), ref: Reference }),
 ]);
@@ -108,6 +109,9 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
       } else if (action.type === 'withdraw') {
         await post({ type: 'withdraw', ref: action.ref });
         status = 'Request withdrawn. It is in History.';
+      } else if (action.type === 'dispatch') {
+        const { sent } = decode(Schema.Struct({ sent: Schema.Int }), await post({ type: 'dispatch' }));
+        status = `Sent ${sent} ${sent === 1 ? 'request' : 'requests'} to the agent as one batch.`;
       } else if (action.type === 'verify') {
         await post({ type: 'review', ref: action.ref, review: { status: 'verified', commit: action.commit } });
         status = 'Request verified.';

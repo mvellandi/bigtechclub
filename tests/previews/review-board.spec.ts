@@ -845,6 +845,13 @@ test('Request change saves the note and requests every change to the selected el
   expect(request.submission.changes.map(change => change.note ?? change.style?.after).sort()).toEqual(['33px', note].sort());
   await expect(page.getByRole('region', { name: draftGroup }).locator('li')).toHaveCount(1);
   await expect(page.getByRole('region', { name: draftGroup })).toContainText('31px');
+
+  // The request waits until the reviewer sends the waiting requests to the agent as one batch.
+  const send = page.getByRole('button', { name: 'Send to agent' });
+  await send.click();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: 'Requests' }).getByText(/^Sent \d+ requests? to the agent as one batch\.$/)).toBeVisible();
+  await expect(send).toHaveCount(0);
   queueCli(baseURL!, 'withdraw', { ref: { id: request.id, revision: request.revision } });
 });
 

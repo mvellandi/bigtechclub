@@ -399,6 +399,8 @@ const ReviewBoard = Html.component({
     AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: 'authorize', request } })),
     QueueChanged: ($) => $.run(QueueCommand.make({ action: { type: 'sync' } })),
+    SendToAgent: ($) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+      .run(QueueCommand.make({ action: { type: 'dispatch' } })),
     ReviewRequest: ($, { ref, status }) => {
       if ($.model.queueBusy) return $.model;
       const commit = $.model.viewedCommit;
