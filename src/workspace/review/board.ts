@@ -302,7 +302,9 @@ const ReviewBoard = Html.component({
     ReviewRequest: ($, { ref, status }) => {
       if ($.model.queueBusy) return $.model;
       const commit = $.props.openedCommit;
-      if (status === 'verified' && ($.model.showChanges || !commit || commit !== $.model.queue?.commit)) return $.model;
+      const request = $.model.queue?.requests.find(request => request.id === ref.id && request.revision === ref.revision);
+      const showingDraftStyles = $.model.showChanges && $.model.changes.some(change => change.variant === request?.submission.variant && change.style);
+      if (status === 'verified' && (showingDraftStyles || !commit || commit !== $.model.queue?.commit)) return $.model;
       return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
         action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
         openedCommit: commit,
