@@ -7,7 +7,7 @@ import { InspectorId } from './inspectors';
 import { QueueView, Reference, RequestRecord } from './queue/protocol';
 
 /** The panel section that shows the result of a queue operation. */
-const QueuePlace = Schema.Literals(['changes', 'requests']);
+const QueuePlace = Schema.Literals(['changes', 'requests', 'sync']);
 
 export const Message = UiSchema.TaggedEnum({
   Resized: { width: Schema.Finite },
@@ -38,7 +38,7 @@ export const Message = UiSchema.TaggedEnum({
   Download: { entries: Schema.Array(Change) },
   SubmitChanges: { variant: Schema.String },
   AuthorizeProposal: { request: RequestRecord },
-  RefreshQueue: {},
+  QueueChanged: {},
   ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },
   QueueUpdated: { queue: QueueView, status: Schema.String, place: QueuePlace },
   QueueFailed: { status: Schema.String, place: QueuePlace },

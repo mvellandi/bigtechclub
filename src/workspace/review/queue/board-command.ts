@@ -7,6 +7,7 @@ import { Commit, Draft, QueueView, Reference, RequestRecord, decode, type Submis
 
 const Action = Schema.Union([
   Schema.Struct({ type: Schema.Literal('history') }),
+  Schema.Struct({ type: Schema.Literal('sync') }),
   Schema.Struct({
     type: Schema.Literal('submit'), changes: Schema.Array(Draft), baseCommit: Commit,
     existing: Schema.NullOr(RequestRecord),
@@ -75,7 +76,7 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
   success: Message,
 }) {
   static readonly layer = this.toLayer(({ action }) => {
-    const place = action.type === 'submit' ? 'changes' : 'requests';
+    const place = action.type === 'submit' ? 'changes' : action.type === 'sync' ? 'sync' : 'requests';
     return Effect.tryPromise(async signal => {
       const post = (operation: Parameters<typeof sendQueueOperation>[1]) => sendQueueOperation(window.location.origin, operation, signal);
       let status = '';
@@ -91,8 +92,6 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
         });
         const result = decode(RequestRecord, await post({ type: 'submit', submission }));
         status = (result.revision > 1 ? `Request updated to revision ${result.revision}.` : 'Request submitted.') + ' See Requests below.';
-      } else if (action.type === 'history') {
-        status = `Requests updated at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`;
       } else if (action.type === 'authorize') {
         const { id, revision, submission: { key: _key, ...input } } = action.request;
         const submission = await withRetryKey({ ...input, authorization: 'reviewer', replaces: { id, revision } });

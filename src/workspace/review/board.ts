@@ -1,5 +1,5 @@
 import { Command, Component, Head, Mount } from 'effect/ui';
-import { BrowserHost, Html } from 'effect/ui/html';
+import { BrowserHost, Html, HtmlSubscription } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { Monitor, Smartphone, Tablet } from 'lucide';
 import { applicationRoot, launchApplication } from '../../ui/mount';
@@ -18,7 +18,7 @@ import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
 import { currentRequest, QueueCommand, retireVerified, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit } from './queue/client';
-import { Commit } from './queue/protocol';
+import { Commit, queueChangedEvent } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -157,6 +157,7 @@ const ReviewBoard = Html.component({
       QueueCommand.make({ action: { type: 'history' } }));
   },
   head: () => [Head.title('Review board · Big Tech Club')],
+  subscriptions: () => [HtmlSubscription.onCustomEvent(queueChangedEvent, () => Message.QueueChanged())],
   update: {
     Resized: ($, { width }) => $.evolve({ columnWidth: width }),
     AppChanged: ($, { app }) => {
@@ -297,8 +298,7 @@ const ReviewBoard = Html.component({
     },
     AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: 'authorize', request } })),
-    RefreshQueue: ($) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
-      .run(QueueCommand.make({ action: { type: 'history' } })),
+    QueueChanged: ($) => $.run(QueueCommand.make({ action: { type: 'sync' } })),
     ReviewRequest: ($, { ref, status }) => {
       if ($.model.queueBusy) return $.model;
       const commit = $.props.openedCommit;
@@ -309,11 +309,13 @@ const ReviewBoard = Html.component({
         action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
       }));
     },
-    QueueUpdated: ($, { queue, status, place }) => $.evolve({
-      queue, queueBusy: false, changes: retireVerified($.model.changes, queue),
-      ...(place === 'changes' ? { status } : { queueStatus: status }),
-    }),
-    QueueFailed: ($, { status, place }) => $.evolve({ queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) }),
+    QueueUpdated: ($, { queue, status, place }) => {
+      const changes = retireVerified($.model.changes, queue);
+      if (place === 'sync') return $.evolve({ queue, changes });
+      return $.evolve({ queue, changes, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) });
+    },
+    QueueFailed: ($, { status, place }) => place === 'sync' ? $.evolve({ queueStatus: status })
+      : $.evolve({ queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) }),
     Status: ($, { status }) => $.evolve({ status }),
   },
   view: (h, model) => {
@@ -421,4 +423,8 @@ void launchApplication(BrowserHost.mount(ReviewBoard, {
   base: url.origin + '/', initial: readBoard(url), changes: loadChanges(), openedCommit: readReviewCommit(document),
 }, applicationRoot()).pipe(Layer.provide(QueueCommand.layer)), import.meta.hot);
 
-if (import.meta.hot) import.meta.hot.accept();
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  // The dev server sends this event after each queue change. The board subscribes to the document event.
+  import.meta.hot.on(queueChangedEvent, () => document.dispatchEvent(new CustomEvent(queueChangedEvent)));
+}

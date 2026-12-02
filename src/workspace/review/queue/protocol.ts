@@ -100,3 +100,5 @@ export const Operation = Schema.Union([
 export type Operation = typeof Operation.Type;
 
 export const reviewCommitMeta = 'workspace-review-commit';
+/** The Vite custom event and document event sent after the queue changes. */
+export const queueChangedEvent = 'review-queue:changed';

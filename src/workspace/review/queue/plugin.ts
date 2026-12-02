@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import type { ExperienceManifest } from '../../manifest';
-import { QueueError, reviewCommitMeta } from './protocol.ts';
+import { QueueError, queueChangedEvent, reviewCommitMeta, type RequestRecord } from './protocol.ts';
 import { loopbackHosts, queueService } from './service.ts';
 import { openQueue } from './store.ts';
 
@@ -43,14 +43,36 @@ export function reviewQueuePlugin(root: string): Plugin {
       return false;
     }
   };
+  const memory = process.env.BIGTECHCLUB_TEST_QUEUE === 'memory';
+  const directory = join(homedir(), '.local', 'state', 'bigtechclub', 'review-queue',
+    createHash('sha256').update(realpathSync(root)).digest('hex'));
   let db: ReturnType<typeof openQueue> | undefined;
   function store() {
     if (db) return db;
-    if (process.env.BIGTECHCLUB_TEST_QUEUE === 'memory') return db = openQueue(':memory:');
-    const checkout = createHash('sha256').update(realpathSync(root)).digest('hex');
-    const directory = join(homedir(), '.local', 'state', 'bigtechclub', 'review-queue', checkout);
+    if (memory) return db = openQueue(':memory:');
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     return db = openQueue(join(directory, 'queue.sqlite'));
+  }
+
+  /** Tells the agent thread about a new request. The URL file is optional and stays outside the repository. */
+  function notifyAgent(request: RequestRecord) {
+    if (memory) return;
+    let url: string;
+    try {
+      url = readFileSync(join(directory, 'webhook-url'), 'utf8').trim();
+    } catch {
+      return;
+    }
+    if (!url.startsWith('https://')) return console.warn('[review queue] webhook-url must be an https URL.');
+    void fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ event: 'review-request', id: request.id, revision: request.revision }),
+      signal: AbortSignal.timeout(10_000),
+    }).then(
+      response => { if (!response.ok) console.warn('[review queue] webhook answered', response.status); },
+      error => console.warn('[review queue] webhook failed:', error instanceof Error ? error.message : error),
+    );
   }
 
   return {
@@ -58,7 +80,8 @@ export function reviewQueuePlugin(root: string): Plugin {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use(queueService({
-        store, commit, includes,
+        store, commit, includes, submitted: notifyAgent,
+        changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),
         loadPreviewValidator: async () => {
           const { experiences } = await server.ssrLoadModule('/src/workspace/experiences.dev.ts');
           return (app, variant, url) => validatePreview(experiences, app, variant, url);

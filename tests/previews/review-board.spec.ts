@@ -450,9 +450,11 @@ test('the local queue moves a revised phone draft from board to CLI and back for
   await writeFile(evidencePath, JSON.stringify({ request: ref(current), evidence }, null, 2));
   await testInfo.attach('trial-evidence', { path: evidencePath, contentType: 'application/json' });
 
-  await page.getByRole('button', { name: 'Refresh requests' }).click();
+  // The board receives the agent's report without a refresh control.
+  await expect(page.getByRole('button', { name: 'Refresh requests' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: '29px' }))
+    .toContainText('ready to verify');
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Requests', exact: true })).toContainText('Requests updated at');
   const history = await openRequest(page, '29px');
   await expect(history).toContainText('ready to verify');
   await expect(history).toContainText('390 px');
@@ -489,7 +491,7 @@ test('a note request shows its prompt and can be verified without a preview togg
     test: 'Passed',
     previews: [{ variant: 'field-quest', url: fieldDirectory, observation: 'Checked.' }],
   } } });
-  await page.getByRole('button', { name: 'Refresh requests' }).click();
+  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: 'Move the avatar' })).toContainText('ready to verify');
   await waitForSettled(page);
   const history = await openRequest(page, 'Move the avatar above the name.');
   await expect(history).toContainText('390 px');
@@ -522,7 +524,7 @@ test('a changed source precondition is recorded as stale and keeps the draft', a
 
   const reason = `Computed value changed from ${change.style!.before} to ${observed.computed}.`;
   expect(queueCli<RequestRecord>(base, 'report', { ref, token, report: { status: 'stale', reason } })).toMatchObject({ status: 'stale' });
-  await page.getByRole('button', { name: 'Refresh requests' }).click();
+  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: reason })).toContainText('stale');
   await waitForSettled(page);
   const history = await openRequest(page, reason);
   await expect(history).toContainText('stale');

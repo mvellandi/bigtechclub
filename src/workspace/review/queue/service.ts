@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Operation, QueueError, decode, queuePath } from './protocol.ts';
+import { Operation, QueueError, decode, queuePath, type RequestRecord } from './protocol.ts';
 import type { openQueue } from './store.ts';
 
 export const loopbackHosts = ['localhost', '127.0.0.1', '[::1]'];
@@ -26,13 +26,17 @@ async function readOperation(req: IncomingMessage) {
 }
 
 export function queueService({
-  store, commit, includes, loadPreviewValidator,
+  store, commit, includes, loadPreviewValidator, changed = () => {}, submitted = () => {},
 }: {
   store: () => ReturnType<typeof openQueue>;
   commit: () => string;
   /** Tells whether the checkout contains the given commit. */
   includes: (tested: string) => boolean;
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
+  /** Runs after an operation that changes the queue. */
+  changed?: () => void;
+  /** Runs once for each new request revision that an agent can claim. */
+  submitted?: (request: RequestRecord) => void;
 }) {
   async function handle(req: IncomingMessage) {
     const { host, origin } = req.headers;
@@ -51,6 +55,12 @@ export function queueService({
       throw new QueueError('Expected a review queue JSON request.', 415);
     }
     const operation = await readOperation(req);
+    const result = await apply(operation);
+    if (operation.type !== 'history' && operation.type !== 'list') changed();
+    return result;
+  }
+
+  async function apply(operation: Operation) {
     const queue = store();
     switch (operation.type) {
       case 'history':
@@ -59,13 +69,17 @@ export function queueService({
         return queue.list().filter(request => request.status === 'queued');
       case 'submit': {
         const validatePreview = await loadPreviewValidator();
-        return queue.submit(operation.submission, submission => {
+        let fresh = false;
+        const request = queue.submit(operation.submission, submission => {
           if (submission.baseCommit !== commit()) throw new QueueError('The checkout changed. Reload the board and submit again.', 409);
           if (submission.changes.some(change => change.sourceCommit !== undefined && !includes(change.sourceCommit))) {
             throw new QueueError('A change was recorded on a commit that this checkout does not include. Select its element again.', 409);
           }
           for (const change of submission.changes) validatePreview(submission.app, submission.variant, change.url);
+          fresh = true;
         });
+        if (fresh && request.status === 'queued') submitted(request);
+        return request;
       }
       case 'claim':
         return queue.claim(operation.ref);

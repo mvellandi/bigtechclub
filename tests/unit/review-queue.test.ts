@@ -32,6 +32,7 @@ let dir: string;
 let now: number;
 let commit: string;
 let ancestors: string[];
+let events: string[];
 let services: { server: Server; queue: ReturnType<typeof openQueue> }[];
 type Client = Awaited<ReturnType<typeof start>>;
 type Claim = { token: string; request: RequestRecord };
@@ -40,6 +41,7 @@ async function start() {
   const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
   const handle = queueService({
     store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
+    changed: () => events.push('changed'), submitted: request => events.push('submitted ' + request.revision),
   });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));
   services.push({ server, queue });
@@ -76,6 +78,7 @@ beforeEach(() => {
   now = 1_000;
   commit = baseCommit;
   ancestors = [];
+  events = [];
   services = [];
 });
 
@@ -174,4 +177,16 @@ test('a draft recorded on an earlier commit of the checkout can be submitted', a
   expect(await refused.json()).toMatchObject({ error: expect.stringContaining('does not include') });
   ancestors = [earlier];
   expect(await submit(client, input)).toMatchObject({ status: 'queued', submission: { baseCommit } });
+});
+
+test('writes announce a change and each new claimable revision is submitted once', async () => {
+  const client = await start();
+  const request = await submit(client);
+  await submit(client);
+  await client.post({ type: 'list' });
+  await client.post({ type: 'history' });
+  const proposal = await submit(client, { ...submission, key: 'proposal', authorization: 'proposal' });
+  await claim(client, request);
+  expect(proposal.status).toBe('proposed');
+  expect(events).toEqual(['submitted 1', 'changed', 'changed', 'changed', 'changed']);
 });

@@ -59,9 +59,6 @@ function requestsView(h: Html.H<Message>, model: Board, openedCommit: string | n
   return [
     h.section.class('queue-history').attr('aria-labelledby', 'requests-title').children(
       h.h2.id('requests-title').children('Requests'),
-      h.div.class('actions').children(Button(h, {
-        props: { disabled: model.queueBusy }, onPress: Message.RefreshQueue(),
-      }).children('Refresh requests')),
       h.p.class('hint').attr('aria-live', 'polite').children(model.queueBusy ? 'Updating requests…' : model.queueStatus),
       model.queue && !open.length && h.p.class('hint').children('No open requests.'),
       groups.map(group => {

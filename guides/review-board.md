@@ -22,7 +22,7 @@ The review board compares design variants of one app on the same route and recor
 6. The **Changes** list collects all changes per variant, across pages. The list survives a reload of the board. Choose a change to open its page and select its element. Clear **Show changes in previews** to compare with the source.
 7. Use **Panel design** above the inspector to compare inspector designs. **Field list** is the default. **Layered panel** is a design exercise: **Layer** 0 is an empty panel, and each higher layer adds one section. The board URL keeps the design and layer as `inspector` and `layer`, for example `/review/?variants=pocket-atlas,field-quest&width=390&inspector=layered&layer=2`. Both designs record the same changes.
 8. Choose **Submit change set** in the variant's **Changes** group to authorize an agent to apply the saved changes. The queue captures a copy of the changes at submission. The result appears below the **Changes** list. The submitted changes then leave the list and appear under **Requests**. A change recorded on an earlier commit can be submitted while the checkout includes that commit; the agent reports the request as stale if the element changed since. Use **Copy change set** or **Download** if you need to give the set to an agent separately.
-9. **Requests** shows each open request as a collapsed row with its status: queued, in progress, ready to verify, stale, or blocked. A submitted change returns to **Changes** when you edit it, or when its request is stale, blocked, or rejected. Submit it again to replace the request with a new revision.
+9. **Requests** shows each open request as a collapsed row with its status: queued, in progress, ready to verify, stale, or blocked. The development server sends each queue change to the board, so the status updates without a reload. A submitted change returns to **Changes** when you edit it, or when its request is stale, blocked, or rejected. Submit it again to replace the request with a new revision.
 10. Open a request that is ready to verify. Check the linked previews. Choose **Verify result** if they match the request. The board must show the current checkout, and the checkout must include the tested commit. Reload the board if the button tells you to.
 11. Verified and rejected requests move to the collapsed **History** section.
 
@@ -49,3 +49,7 @@ The inspector shows the log entry number, the Model, and the props of the select
 - `show_entry` works only while the review session that recorded a change is open. After a reload, use `Story.fromLog` with the exported entries.
 - `element.state` keeps at most 100 log entries of one instance, from a `Mounted` or `Update` entry. Encoded values larger than 16 KB are placeholders, which `Story.fromLog` cannot decode.
 - Changes stored by an earlier change set version do not load. Export them before you update the board.
+
+## Agent notification
+
+The development server can start an agent turn when a request is queued. Put an `https` webhook URL in `webhook-url` in the checkout's queue directory, `~/.local/state/bigtechclub/review-queue/<sha256 of the checkout path>/`. Set the file mode to `600`. The server sends only `{ "event": "review-request", "id", "revision" }`. The agent reads the request from the local queue. Without the file, the server sends nothing.
