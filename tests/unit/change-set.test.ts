@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { expect, test } from 'vitest';
-import { Change, changeKey, changesCss, upsertChange } from '../../src/workspace/review/change-set.ts';
+import { Change, changeKey, changesCss, textDrafts, upsertChange } from '../../src/workspace/review/change-set.ts';
 
 const change = (interaction: Change['scope']['interaction'], after: string): Change => ({
   id: interaction, updatedAt: '2026-12-02T10:00:00Z', app: 'Club Web', variant: 'pocket-atlas', variantName: 'Pocket Atlas',
@@ -10,7 +10,7 @@ const change = (interaction: Change['scope']['interaction'], after: string): Cha
     selector: 'main > div > a.button', text: 'Explore the landscape', source: null, state: null,
   },
   scope: { instances: 'one', media: '', interaction }, action: null,
-  style: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after }, note: null,
+  style: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after }, text: null, note: null,
 });
 
 test('a change recorded before interaction states decodes as a base change', () => {
@@ -42,4 +42,14 @@ test('focus and pressed drafts style keyboard focus and the active state', () =>
 test('a change recorded before component states decodes without an action', () => {
   const { action: _action, ...rest } = change('base', 'red');
   expect(Schema.decodeUnknownSync(Change)(rest).action).toBeNull();
+});
+
+test('a variant shows its own text drafts after drafts for every variant', () => {
+  const text = (variant: string, variants: 'this' | 'all', after: string): Change => ({
+    ...change('base', 'red'), id: variant + variants, variant, style: null, text: { before: 'Session archive', after, variants },
+  });
+  const changes = [text('pocket-atlas', 'this', 'Atlas'), text('field-quest', 'all', 'Everyone'), text('field-quest', 'this', 'Quest')];
+  expect(textDrafts(changes, 'Club Web', 'pocket-atlas').map(draft => draft.text)).toEqual(['Everyone', 'Atlas']);
+  expect(textDrafts(changes, 'Club Web', 'field-quest').map(draft => draft.text)).toEqual(['Everyone', 'Quest']);
+  expect(changeKey(changes[0])).toContain('#text');
 });

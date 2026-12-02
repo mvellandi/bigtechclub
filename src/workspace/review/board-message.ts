@@ -1,7 +1,7 @@
 import { UiSchema } from 'effect/ui';
 import { Schema } from 'effect';
 import { Width } from './board-state';
-import { Change, Scope } from './change-set';
+import { Change, Scope, TextVariants } from './change-set';
 import { FrameEvent } from './preview-frame';
 import { InspectorId } from './inspectors';
 import { QueueView, Reference, RequestRecord } from './queue/protocol';
@@ -32,6 +32,12 @@ export const Message = UiSchema.TaggedEnum({
   ChangeCommitted: { change: Change, request: Schema.Boolean },
   /** Saves the note, then submits every change to the selected element as one request. */
   RequestChange: {},
+  /** The element's own text, edited in the Text field. */
+  TextEdited: { text: Schema.String },
+  TextVariantsChanged: { variants: TextVariants },
+  /** Writes the selected element's text change to source through the dev server. */
+  SaveText: {},
+  TextSaved: { id: Schema.String, file: Schema.String, text: Schema.String },
   ShowChanges: { show: Schema.Boolean },
   Reveal: { change: Change },
   Remove: { id: Schema.String },

@@ -6,6 +6,7 @@ import { Message } from './board-message';
 import { Interaction, interactionLabel, mediaOptions } from './change-set';
 import { propertyGroups } from './properties';
 import { selectorFor } from './selection';
+import { textField } from './text-field';
 
 const EditMessage = UiSchema.TaggedEnum({ Input: { text: Schema.String }, Blur: {}, Reset: {} });
 const EditEvent = UiSchema.TaggedEnum({ Committed: { value: Schema.String } });
@@ -101,6 +102,7 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
         Message.ScopeChanged({ scope: { ...scope, interaction: Interaction.literals.find(state => state === value) ?? 'base' } }),
       ).children(interactionsOf(selected).map(state => h.option.attr('value', state).children(interactionLabel(state))))),
     ),
+    textField({ h, model, selected }),
     propertyGroups.map(group => h.details.attr('open', '').children(
       h.summary(group.name),
       group.properties.map(property => {

@@ -27,13 +27,14 @@ function requestView(h: Html.H<Message>, model: Board, request: RequestRecord, p
   const editable = ['stale', 'blocked', 'rejected'].includes(request.status);
   const withdrawable = ['proposed', 'queued', 'stale', 'blocked'].includes(request.status);
   const showingDraftStyles = model.showChanges &&
-    unsubmitted(model.changes, model.queue).some(change => change.variant === submission.variant && change.style);
+    unsubmitted(model.changes, model.queue).some(change => (change.variant === submission.variant && change.style) || change.text);
   return h.details.key(request.id + ':' + request.revision).class('request').children(
     h.summary(prefix + submission.changes[0].element.label, ' ', h.span.class('status').children('· ' + statusLabels[request.status])),
     h.ul(submission.changes.map(change => h.li.key(change.id).children(
       h.a.attrs({ href: change.url, target: '_blank', rel: 'noreferrer' }).children(change.element.label),
       instanceScopeText(change),
       change.style && [' · ', h.code(change.style.property), ' ', change.style.before, ' → ', h.strong(change.style.after)],
+      change.text && [' · text ', change.text.before, ' → ', h.strong(change.text.after), change.text.variants === 'all' ? ' (all variants)' : ''],
       ' · ', change.viewport.width + ' px', change.scope.media && ' · ' + mediaLabel(change.scope.media),
       change.note && ' · ' + change.note,
     ))),
@@ -100,7 +101,7 @@ export function changesView(h: Html.H<Message>, model: Board) {
   const groups = appFor(model.app).groups.filter(group => entries.some(change => change.variant === group.id));
   return [h.section.class('changes').attr('aria-labelledby', 'changes-title').children(
     h.h2.id('changes-title').children('Changes'),
-    entries.some(change => change.style) && h.label.class('toggle').children(
+    entries.some(change => change.style || change.text) && h.label.class('toggle').children(
       h.input.attr('type', 'checkbox').checked(model.showChanges).on('change', ({ checked }) => Message.ShowChanges({ show: checked })),
       'Show changes in previews',
     ),
@@ -121,7 +122,9 @@ export function changesView(h: Html.H<Message>, model: Board) {
             ),
             h.span.class('what').children(change.style
               ? [h.code(change.style.property), ` ${change.style.before} → `, h.strong(change.style.after)]
-              : `Note: ${change.note}`),
+              : change.text
+                ? ['Text: ', `${change.text.before} → `, h.strong(change.text.after), change.text.variants === 'all' ? ' (all variants)' : '']
+                : `Note: ${change.note}`),
             h.button.class('remove').attrs({ type: 'button', 'aria-label': `Remove change to ${change.element.label}` })
               .on('click', Message.Remove({ id: change.id })).children('✕'),
           ))),

@@ -796,10 +796,10 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await expect.poll(color).toBe('rgb(255, 0, 0)');
   queueCli(baseURL!, 'withdraw', { ref });
 
-  // A change whose tab is gone fails with a message instead of selecting a hidden element.
+  // A change whose declared state is gone fails with a message instead of selecting a hidden element.
   await page.evaluate(() => {
     const [change] = JSON.parse(localStorage.getItem('review-board:changes')!);
-    change.action = { ...change.action, label: 'Gone tab', step: { ...change.action.step, tab: 'Gone' } };
+    change.action = { id: 'program.gone', label: 'Gone tab', step: { ...change.action.step, tab: 'Gone' } };
     localStorage.setItem('review-board:changes', JSON.stringify([change]));
   });
   await page.reload();
@@ -841,4 +841,47 @@ test('Request change saves the note and requests every change to the selected el
   await expect(page.getByRole('region', { name: draftGroup }).locator('li')).toHaveCount(1);
   await expect(page.getByRole('region', { name: draftGroup })).toContainText('31px');
   queueCli(baseURL!, 'withdraw', { ref: { id: request.id, revision: request.revision } });
+});
+
+test('the Text field shows a text draft live in one or all variants, and Save refuses a shared file for one variant', async ({ page }) => {
+  await page.goto(board + '&path=/live&inspector=layered&layer=1');
+  const atlas = frame(page, 'Pocket Atlas');
+  const quest = frame(page, 'Field Quest');
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const heading = (variant: FrameLocator) => variant.locator('.tabs-panel h2').filter({ visible: true });
+  for (const variant of [atlas, quest]) await variant.getByRole('tab', { name: 'Archive' }).click();
+  await waitForSettled(page);
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await quest.getByRole('heading', { name: 'Session archive' }).click({ force: true });
+  await waitForSettled(page);
+
+  const text = inspector.getByRole('textbox', { name: 'Text' });
+  await expect(text).toHaveValue('Session archive');
+  await text.fill('Session Archive');
+  await waitForSettled(page);
+  await expect(heading(quest)).toHaveText('Session Archive');
+  await expect(heading(atlas)).toHaveText('Session archive');
+
+  // The draft stays when the page renders again.
+  await quest.getByRole('tab', { name: 'Live' }).click();
+  await quest.getByRole('tab', { name: 'Archive' }).click();
+  await waitForSettled(page);
+  await expect(heading(quest)).toHaveText('Session Archive');
+
+  // The heading is in the shared program page, so Save cannot write it for one variant.
+  await inspector.getByRole('button', { name: 'Save text' }).click();
+  await waitForSettled(page);
+  await expect(page.getByRole('status').filter({ hasText: 'other variants share' })).toContainText('src/pages/program.ts');
+
+  await inspector.getByRole('button', { name: 'All variants' }).click();
+  await waitForSettled(page);
+  await expect(heading(atlas)).toHaveText('Session Archive');
+  const drafts = page.getByRole('region', { name: 'Field Quest changes' });
+  await expect(drafts.locator('li')).toContainText('Text: Session archive → Session Archive (all variants)');
+
+  // Turning drafts off shows the source text.
+  await page.getByLabel('Show changes in previews').uncheck();
+  await waitForSettled(page);
+  await expect(heading(atlas)).toHaveText('Session archive');
+  await expect(heading(quest)).toHaveText('Session archive');
 });

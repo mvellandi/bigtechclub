@@ -5,10 +5,10 @@ import { Monitor, Smartphone, Tablet } from 'lucide';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
-  Board, Width, activeGroups, appFor, apps, clearSelection, defaultScope, findChange, focusFor, frameUrl,
+  Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor, frameUrl,
   initialGroupIds, locationFields, navigate, readBoard, routeFocus, select, valuesFor,
 } from './board-state';
-import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, upsertChange } from './change-set';
+import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textScope, upsertChange } from './change-set';
 import { changesView } from './changes-view';
 import { iconChoices } from './controls/controls';
 import { inspector } from './inspector';
@@ -17,7 +17,7 @@ import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
 import { currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
-import { readReviewCommit } from './queue/client';
+import { readReviewCommit, sendQueueOperation } from './queue/client';
 import { Commit, queueChangedEvent } from './queue/protocol';
 import './board.css';
 
@@ -79,6 +79,16 @@ function elementDrafts(model: Board) {
     && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey));
 }
 
+const saveText = Command.make('SaveReviewText', { args: { change: Change } }, ({ change }) => {
+  const { before, after, variants } = change.text!;
+  return Effect.tryPromise(async () => Schema.decodeUnknownSync(Schema.Struct({ file: Schema.String }))(
+    await sendQueueOperation(window.location.origin, { type: 'saveText', variant: change.variant, variants, before, after }),
+  )).pipe(Effect.match({
+    onSuccess: ({ file }) => Message.TextSaved({ id: change.id, file, text: after }),
+    onFailure: error => Message.Status({ status: error.cause instanceof Error ? error.cause.message : 'The local queue is unavailable.' }),
+  }));
+});
+
 const confirmRemove = Command.make('ConfirmRemoveReviewChanges', {
   args: { app: Schema.String, variant: Schema.String, name: Schema.String },
 }, ({ app, variant, name }) => Effect.sync(() =>
@@ -128,7 +138,7 @@ function updateLocation(model: Board) {
   return shareUrl.make(locationOf(model));
 }
 
-function newChange(model: Board, target: NonNullable<Board['selected']>, change: Pick<Change, 'style' | 'note'>): Change {
+function newChange(model: Board, target: NonNullable<Board['selected']>, change: Partial<Pick<Change, 'style' | 'text' | 'note'>>): Change {
   const { identity, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant, action } = target;
   return {
     id: '', updatedAt: '', app: model.app, variant,
@@ -136,8 +146,9 @@ function newChange(model: Board, target: NonNullable<Board['selected']>, change:
     routeId, path, url, scenario, viewport, theme,
     ...(sourceCommit ? { sourceCommit } : {}),
     element: { ...identity, selector: selectorFor(identity, model.scope.instances), text, source, state },
-    scope: model.scope,
+    scope: change.text ? textScope(model.scope) : model.scope,
     action,
+    style: null, text: null, note: null,
     ...change,
   };
 }
@@ -174,7 +185,7 @@ const ReviewBoard = Html.component({
     const initial: Board = {
       ...$.props.initial,
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null,
-      scope: defaultScope, changes: $.props.changes, showChanges: true, note: '', status: '',
+      scope: defaultScope, textVariants: 'this', changes: $.props.changes, showChanges: true, note: '', status: '',
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
       viewedCommit: $.props.openedCommit,
     };
@@ -297,7 +308,8 @@ const ReviewBoard = Html.component({
       return $.evolve({ queueBusy: true, status }).run(QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }));
     },
     ChangeCommitted: ($, { change, request }) => {
-      const remove = change.style ? !change.style.after || change.style.after === change.style.before : !change.note;
+      const remove = change.style ? !change.style.after || change.style.after === change.style.before
+        : change.text ? change.text.after === change.text.before : !change.note;
       const changes = remove ? $.model.changes.filter(entry => changeKey(entry) !== changeKey(change)) : upsertChange($.model.changes, change);
       const queue = $.model.queue;
       if (request && queue && !$.model.queueBusy) {
@@ -309,8 +321,32 @@ const ReviewBoard = Html.component({
           QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }),
         );
       }
-      const status = change.style ? undefined : change.note ? 'Note saved.' : 'Note removed.';
+      const status = change.style || change.text ? undefined : change.note ? 'Note saved.' : 'Note removed.';
       return $.evolve({ changes }).run(persist.make(status ? { changes, status } : { changes }));
+    },
+    TextEdited: ($, { text }) => {
+      const { selected } = $.model;
+      if (selected?.ownText == null) return $.model;
+      const change = newChange($.model, selected, { text: { before: selected.ownText, after: text, variants: $.model.textVariants } });
+      return $.run(recordChange.make({ change, request: false }));
+    },
+    TextVariantsChanged: ($, { variants }) => {
+      const existing = $.model.selected && findChange($.model, $.model.selected, $.model.scope, '#text');
+      return existing?.text
+        ? $.evolve({ textVariants: variants }).run(recordChange.make({ change: { ...existing, text: { ...existing.text, variants } }, request: false }))
+        : $.evolve({ textVariants: variants });
+    },
+    SaveText: ($) => {
+      const change = $.model.selected && findChange($.model, $.model.selected, $.model.scope, '#text');
+      if (!change?.text) return $.evolve({ status: 'Change the text first.' });
+      if (!change.text.after.trim()) return $.evolve({ status: 'The text cannot be empty.' });
+      return $.evolve({ status: 'Saving text…' }).run(saveText.make({ change }));
+    },
+    TextSaved: ($, { id, file, text }) => {
+      const changes = $.model.changes.filter(change => change.id !== id);
+      const { selected } = $.model;
+      return $.evolve({ changes, selected: selected && { ...selected, ownText: text } })
+        .run(persist.make({ changes, status: `Text saved in ${file}. Review and commit it with git.` }));
     },
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
     Reveal: ($, { change }) => {
@@ -321,7 +357,8 @@ const ReviewBoard = Html.component({
       const next = navigate({
         ...clearSelection(model), variants, width, scenario: change.scenario ?? '',
         requestToken: token, request: {
-          variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope, action: change.action,
+          variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope,
+          action: currentAction(model.app, change.variant, change.action),
         },
       }, change.path, change.variant);
       return $.set(next).run(updateLocation(next));
@@ -355,7 +392,7 @@ const ReviewBoard = Html.component({
       if ($.model.queueBusy) return $.model;
       const commit = $.model.viewedCommit;
       const request = $.model.queue?.requests.find(request => request.id === ref.id && request.revision === ref.revision);
-      const showingDraftStyles = $.model.showChanges && unsubmitted($.model.changes, $.model.queue).some(change => change.variant === request?.submission.variant && change.style);
+      const showingDraftStyles = $.model.showChanges && unsubmitted($.model.changes, $.model.queue).some(change => (change.variant === request?.submission.variant && change.style) || change.text);
       if (status === 'verified' && (showingDraftStyles || !commit || commit !== $.model.queue?.commit)) return $.model;
       return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
         action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
@@ -444,6 +481,7 @@ const ReviewBoard = Html.component({
                     config: {
                       path: hasRoute ? path : null,
                       css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
+                      texts: model.showChanges ? textDrafts(unsubmitted(model.changes, model.queue), app, group.id) : [],
                       picking: picking && focused,
                       selected: selected?.variant === group.id ? selectorFor(selected.identity, model.scope.instances) : null,
                       forced: selected?.variant === group.id && model.scope.interaction !== 'base'

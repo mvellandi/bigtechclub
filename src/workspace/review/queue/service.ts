@@ -26,13 +26,15 @@ async function readOperation(req: IncomingMessage) {
 }
 
 export function queueService({
-  store, commit, includes, loadPreviewValidator, changed = () => {}, submitted = () => {},
+  store, commit, includes, loadPreviewValidator, saveText, changed = () => {}, submitted = () => {},
 }: {
   store: () => ReturnType<typeof openQueue>;
   commit: () => string;
   /** Tells whether the checkout contains the given commit. */
   includes: (tested: string) => boolean;
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
+  /** Writes a text edit to source. Returns the changed file, relative to the checkout. */
+  saveText: (edit: { variant: string; variants: 'this' | 'all'; before: string; after: string }) => Promise<string>;
   /** Runs after an operation that changes the queue. */
   changed?: () => void;
   /** Runs once for each new request revision that an agent can claim. */
@@ -56,7 +58,7 @@ export function queueService({
     }
     const operation = await readOperation(req);
     const result = await apply(operation);
-    if (operation.type !== 'history' && operation.type !== 'list') changed();
+    if (operation.type !== 'history' && operation.type !== 'list' && operation.type !== 'saveText') changed();
     return result;
   }
 
@@ -99,6 +101,10 @@ export function queueService({
           }
           for (const preview of previews) validatePreview?.(submission.app, preview.variant, preview.url);
         });
+      }
+      case 'saveText': {
+        const { type: _type, ...edit } = operation;
+        return { file: await saveText(edit) };
       }
       case 'review':
         if (operation.review.status === 'verified' && operation.review.commit !== commit()) {

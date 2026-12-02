@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { Change, Theme, mediaOptions } from '../change-set.ts';
+import { Change, TextVariants, Theme, mediaOptions } from '../change-set.ts';
 import { editableProperties } from '../properties.ts';
 
 export const queuePath = '/__review_queue';
@@ -76,11 +76,12 @@ export function validateSubmission(submission: Submission) {
   const { app, variant, changes } = submission;
   if (new Set(changes.map(change => change.id)).size !== changes.length) throw new QueueError('Draft IDs must be unique.');
   for (const change of changes) {
-    const { id, style, note, element, scope, viewport, path } = change;
+    const { id, style, text, note, element, scope, viewport, path } = change;
     if (!id || !Number.isFinite(Date.parse(change.updatedAt)) || change.app !== app || change.variant !== variant ||
         !path.startsWith('/') || path.startsWith('//') || viewport.width <= 0 || viewport.height <= 0 ||
         !mediaOptions.some(option => option.value === scope.media) || !element.anchor || !element.selector ||
-        !element.source?.instancePath || !element.source.component || (!style && !note?.trim()) ||
+        !element.source?.instancePath || !element.source.component || (!style && !text && !note?.trim()) ||
+        (text && (!text.after.trim() || text.after === text.before)) ||
         (style && (!editableProperties.includes(style.property) || !style.after.trim() || style.after === style.before))) {
       throw new QueueError('A change has an invalid target, scope, property or value.');
     }
@@ -93,6 +94,8 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('submit'), submission: Submission }),
   Schema.Struct({ type: Schema.Literal('claim'), ref: Reference }),
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
+  /** Replaces a unique string literal in a source file that the variants scope owns. See saveText in text-source.ts. */
+  Schema.Struct({ type: Schema.Literal('saveText'), variant: NonEmpty, variants: TextVariants, before: NonEmpty, after: NonEmpty }),
   Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),
   Schema.Struct({
     type: Schema.Literal('review'),

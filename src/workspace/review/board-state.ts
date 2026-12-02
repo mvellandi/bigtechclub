@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 import { experiences } from '../experiences.dev';
 import { StateAction, type PreviewGroup, type StateStep } from '../manifest';
-import { Change, Scope } from './change-set';
+import { Change, Scope, TextVariants, changeKind, textScope } from './change-set';
 import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
 import { QueueView } from './queue/protocol';
@@ -58,6 +58,8 @@ export const Board = Schema.Struct({
   /** `action` is the declared state that matches the selection's context, or null. */
   selected: Schema.NullOr(Schema.Struct({ ...Selection.fields, variant: Schema.String, action: Schema.NullOr(StateAction) })),
   scope: Scope,
+  /** The variants that a text edit applies to. */
+  textVariants: TextVariants,
   changes: Schema.Array(Change),
   showChanges: Schema.Boolean,
   note: Schema.String,
@@ -112,12 +114,13 @@ export function navigate(model: Board, path: string, lead: string | null): Board
   };
 }
 
-export function findChange(model: Board, target: Selected, scope: Scope, property: string | null) {
+/** The change of this kind to the target in the scope. `kind` is a CSS property, `#text`, or null for the note. */
+export function findChange(model: Board, target: Selected, scope: Scope, kind: string | null) {
   const selector = selectorFor(target.identity, scope.instances);
+  const { media, interaction } = kind === '#text' ? textScope(scope) : scope;
   return model.changes.find(change => change.app === model.app && change.variant === target.variant
-    && change.element.selector === selector && change.scope.media === scope.media
-    && change.scope.interaction === scope.interaction
-    && (property ? change.style?.property === property : !change.style));
+    && change.element.selector === selector && change.scope.media === media
+    && change.scope.interaction === interaction && changeKind(change) === (kind ?? '#note'));
 }
 
 /** The selection's source values and mixed properties in the scope's interaction state. */
@@ -135,6 +138,12 @@ export function actionFor(app: string, variant: string, context: StateStep | nul
   return actions.find(action => action.step.list === context.list && action.step.tab === context.tab) ?? null;
 }
 
+/** The variant's current declaration of a recorded action. A label edit renames the step but keeps the ID. */
+export function currentAction(app: string, variant: string, action: StateAction | null) {
+  if (!action) return null;
+  return appFor(app).groups.find(group => group.id === variant)?.actions?.find(entry => entry.id === action.id) ?? action;
+}
+
 export function select(model: Board, variant: string, selection: typeof Selection.Type, scope?: Scope): Board {
   const { identity } = selection;
   const previous = model.changes.filter(change => change.app === model.app && change.variant === variant
@@ -147,6 +156,7 @@ export function select(model: Board, variant: string, selection: typeof Selectio
   return {
     ...model, selected, scope: nextScope, picking: false, status: '', request: null,
     note: findChange(model, selected, nextScope, null)?.note ?? '',
+    textVariants: findChange(model, selected, nextScope, '#text')?.text?.variants ?? 'this',
   };
 }
 

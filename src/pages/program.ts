@@ -8,6 +8,7 @@ import type { Program } from '../data/domain';
 import { icon } from '../ui/icon';
 import { backLink, buttonClass, buttonLink, errorState, loadingGrid, pageIntro } from '../ui/page';
 import { SelectField } from '../ui/select-field';
+import { programTabs, programTabsLabel } from './program-tabs';
 
 const PlayerMessage = UiSchema.TaggedEnum({ Toggled: {} });
 const DemoPlayer = Html.component({
@@ -35,8 +36,7 @@ const LiveMessage = UiSchema.TaggedEnum({
   PostedChat: {},
 });
 const retry = Command.make('RetryLiveProgram', {}, () => GetProgram.invalidate().pipe(Effect.as(Component.noop)));
-const tabs = [{ value: 'live', label: 'Live' }, { value: 'upcoming', label: 'Upcoming' }, { value: 'archive', label: 'Archive' }];
-const tabDefinitions = tabs.map(({ value }) => ({ value }));
+const tabDefinitions = programTabs.map(({ value }) => ({ value }));
 
 function schedule<Msg>(h: Html.H<Msg>, entries: typeof Program.Type.upcoming.program, label: string) {
   return h.section.class('section rule').children(
@@ -83,8 +83,8 @@ export const LivePage = Html.component({
         props: { value: model.tab, tabs: tabDefinitions, keepMounted: true },
         onEmit: { Selected: ({ value }) => LiveMessage.Selected({ tab: value }) },
         view: (control) => control.root(h.div).children(
-          control.list(h.div.class('tabs-list').attr('aria-label', 'Program states')).children(
-            tabs.map(tab => control.tab({ element: h.button.class('tabs-tab'), value: tab.value }).children(tab.label)),
+          control.list(h.div.class('tabs-list').attr('aria-label', programTabsLabel)).children(
+            programTabs.map(tab => control.tab({ element: h.button.class('tabs-tab'), value: tab.value }).children(tab.label)),
           ),
           control.panel({ element: h.div.class('tabs-panel'), value: 'live' })?.children(
             h.section(

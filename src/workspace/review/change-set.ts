@@ -69,6 +69,12 @@ export const State = Schema.Struct({
 
 export const Theme = Schema.Literals(['light', 'dark']);
 
+/** The variants that a text change applies to: the recorded variant only, or every variant that shows the element. */
+export const TextVariants = Schema.Literals(['this', 'all']);
+export type TextVariants = typeof TextVariants.Type;
+/** A change to the element's own text. It applies at every width and in every interaction state. */
+export const TextChange = Schema.Struct({ before: Schema.String, after: Schema.String, variants: TextVariants });
+
 export const Change = Schema.Struct({
   id: Schema.String,
   app: Schema.String,
@@ -92,6 +98,7 @@ export const Change = Schema.Struct({
   /** The declared component state that shows the element, or null when the element shows without one. */
   action: Schema.NullOr(StateAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   style: Schema.NullOr(Schema.Struct({ property: Schema.String, before: Schema.String, after: Schema.String })),
+  text: Schema.NullOr(TextChange).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   note: NullableString,
   updatedAt: Schema.String,
 });
@@ -115,8 +122,22 @@ export const interactionOptions: readonly { label: string; value: Interaction }[
 export const interactionLabel = (interaction: Interaction) =>
   interactionOptions.find(option => option.value === interaction)?.label ?? interaction;
 
-export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style'>) =>
-  [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, change.style?.property ?? 'note'].join('|');
+/** What a change edits: a CSS property, `#text`, or `#note`. */
+export const changeKind = (change: Pick<Change, 'style' | 'text'>) => change.style?.property ?? (change.text ? '#text' : '#note');
+
+/** The scope of a text change. Text applies at every width and in every interaction state. */
+export const textScope = (scope: Scope): Scope => ({ ...scope, media: '', interaction: 'base' });
+
+export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style' | 'text'>) =>
+  [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, changeKind(change)].join('|');
+
+/** The text drafts that a variant's preview shows. Drafts for every variant come first, so the variant's own drafts win. */
+export function textDrafts(changes: readonly Change[], app: string, variant: string) {
+  return changes
+    .filter(change => change.text && change.app === app && (change.variant === variant || change.text.variants === 'all'))
+    .sort((a, b) => Number(a.variant === variant && a.text!.variants === 'this') - Number(b.variant === variant && b.text!.variants === 'this'))
+    .map(change => ({ selector: change.element.selector, path: change.path, text: change.text!.after }));
+}
 
 /** Replaces the change with the same element, scope (including the interaction state), and property, or appends a new change. */
 export function upsertChange(changes: readonly Change[], change: Change) {
@@ -151,6 +172,7 @@ export function createChangeSet(changes: readonly Change[]) {
     instructions: [
       `Apply every change in this set to the source of the "${first.variantName}" variant (${first.variant}) of ${first.app}.`,
       'A change with "style" requests one CSS property value. "before" is the computed value during review. A change with "note" requests a change in words.',
+      'A change with "text" replaces the element\'s own text "text.before" with "text.after" at every width. "text.variants" is "this" (only this variant) or "all" (every variant that shows the element). Search for text.before as a string literal under src/ to find it. For one variant of a shared component, add an optional prop whose default is the current text, and pass the new text from the variant.',
       'Find each element with element.selector on the page at "url". element.source gives the Effect UI component name and instance path.',
       'element.state records the owning component instance when the reviewer selected the element: its encoded Model and props, and its message log entries in Wire format. Replay them with Story.fromLog(Component, element.state.entries, { path: element.state.path }) from effect/ui/testing to reach that state, and use it in a Story or Scene test for the change.',
       'While the same review session is open, the Effect UI DevTools MCP server can show that state: call show_entry with element.state.session and element.state.seq, then resume.',
@@ -160,7 +182,7 @@ export function createChangeSet(changes: readonly Change[]) {
       'Pages and components can be shared by several variants. Change only this variant: prefer the variant\'s own files and stylesheet. If a shared file must change, keep other variants unchanged.',
       'Do not use data-review-id, data-review-key, or data-route-id attributes in style or behavior selectors.',
       'Group related changes into one coherent edit when they express one design intent, for example several spacing values on one element.',
-      'Run npm run typecheck, npm run build, and npm run test:previews. Add a preview test for each change that a test can check.',
+      'Scale the checks to the change. Text and CSS changes need no tests: the reviewer checks them live. A new prop or structure change: run npm run typecheck. A change to routes, shared behavior, or data: run the preview specs of the affected pages.',
     ],
     verify: [
       'Open each url at its viewport width with change previews turned off on the review board. Confirm the requested values.',

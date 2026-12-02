@@ -8,6 +8,7 @@ import type { ExperienceManifest } from '../../manifest';
 import { QueueError, queueChangedEvent, reviewCommitMeta, type RequestRecord } from './protocol.ts';
 import { loopbackHosts, queueService } from './service.ts';
 import { openQueue } from './store.ts';
+import { saveText } from './text-source.ts';
 
 function previewUrl(raw: string) {
   const url = new URL(raw, 'http://localhost');
@@ -101,6 +102,7 @@ export function reviewQueuePlugin(root: string): Plugin {
       }, 2000);
       server.middlewares.use(queueService({
         store, commit, includes, submitted: notifyAgent,
+        saveText: async edit => saveText(root, edit),
         changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),
         loadPreviewValidator: async () => {
           const { experiences } = await server.ssrLoadModule('/src/workspace/experiences.dev.ts');

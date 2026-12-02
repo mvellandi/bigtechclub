@@ -18,7 +18,7 @@ const submission: Submission = {
     id: 'draft', updatedAt: '2026-12-01T10:00:00Z', routeId: 'members', path: '/members', url,
     app: 'Club Web', variant: 'field-quest', variantName: 'Field Quest', scenario: null, theme: 'light',
     viewport: { width: 390, height: 844 }, scope: { instances: 'one', media: '(max-width: 480px)', interaction: 'base' }, action: null,
-    style: { property: 'padding-top', before: '16px', after: '28px' }, note: null,
+    style: { property: 'padding-top', before: '16px', after: '28px' }, text: null, note: null,
     element: {
       reviewId: 'member-card', reviewKey: 'mina-rao', anchor: '[data-review-id="member-card"]', path: '',
       selector: '[data-review-id="member-card"][data-review-key="mina-rao"]', label: 'member-card (mina-rao)', text: 'Mina Rao',
@@ -40,7 +40,7 @@ type Claim = { token: string; request: RequestRecord };
 async function start() {
   const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
   const handle = queueService({
-    store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
+    store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {}, saveText: async () => '',
     changed: () => events.push('changed'), submitted: request => events.push('submitted ' + request.revision),
   });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));

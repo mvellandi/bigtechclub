@@ -4,6 +4,7 @@ import { Effect, Queue, Schema, Stream } from 'effect';
 import { ForcedStateSchema, Identity, Source, State, Theme, Viewport, forceAttribute } from './change-set';
 import { availableStates, ensureStateTwins, setState } from './state-twins';
 import { startStep, stateOf, stepDone } from './state-steps';
+import { ownTextNode, showTexts, sourceText } from './text-drafts';
 import { StateAction, StateStep } from '../manifest';
 import { editableProperties } from './properties';
 import { readReviewCommit } from './queue/client';
@@ -41,6 +42,8 @@ export const Selection = Schema.Struct({
   })),
   /** True when the element has its own text, not only text in child elements. */
   textual: Schema.Boolean,
+  /** The element's own text without drafts, when it has exactly one text node. The Text field edits it. */
+  ownText: Schema.NullOr(Schema.String),
   parent: Schema.NullOr(Schema.Struct({ display: Schema.String, direction: Schema.String })),
   crumbs: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String })),
   /** The component state that shows the element, found through accessible roles, or null. */
@@ -54,6 +57,8 @@ const Request = Schema.Struct({
 export const FrameConfig = Schema.Struct({
   path: Schema.NullOr(Schema.String),
   css: Schema.String,
+  /** Text drafts. Each applies on its path only. */
+  texts: Schema.Array(Schema.Struct({ selector: Schema.String, path: Schema.String, text: Schema.String })),
   picking: Schema.Boolean,
   selected: Schema.NullOr(Schema.String),
   /** The elements to show in a forced state. In Focus, the selection outline gives way to the focus ring. */
@@ -128,6 +133,7 @@ function selectionOf(element: Element): typeof Selection.Type {
 
   const frame = win.workspaceBridge;
   const owner = frame?.ownerAt(frame.root, element);
+  const ownNode = ownTextNode(element);
   return {
     identity,
     matchingCount: matches.length,
@@ -145,6 +151,7 @@ function selectionOf(element: Element): typeof Selection.Type {
     mixed: base.mixed,
     states,
     textual: [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()),
+    ownText: ownNode ? sourceText(ownNode) : null,
     parent,
     crumbs: ancestry(element).map(node => ({ selector: selectorFor(identify(node), 'one'), label: describe(node) })),
     context: stateOf(element),
@@ -225,11 +232,14 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       }
     };
 
+    const showDrafts = () => showTexts(doc, config.texts.filter(draft => draft.path === pathOf(win)));
+
     let previousSelection: string | null | undefined;
     let previousForced: string | undefined;
     apply = () => {
       ensureStateTwins(doc);
       upsertStyle(doc, 'review-draft', config.css);
+      showDrafts();
       showLayer(config.picking && config.path !== null);
       if (!config.picking) clearMarks(doc, 'data-review-hover');
       if (previousSelection !== config.selected) {
@@ -286,8 +296,11 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       else if (!layer.isConnected) doc.documentElement.append(layer);
     };
 
-    const observer = new MutationObserver(check);
-    observer.observe(doc.body, { childList: true, subtree: true });
+    const observer = new MutationObserver(() => {
+      check();
+      showDrafts();
+    });
+    observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
     // A Vite hot update replaces a style sheet and drops its twin rules.
     const styles = new MutationObserver(() => ensureStateTwins(doc));
     styles.observe(doc.head, { childList: true, subtree: true, characterData: true });
