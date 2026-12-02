@@ -18,7 +18,10 @@ The review board compares design variants of one app on the same route and recor
    - **Variant:** the selected variant only.
    - **Elements:** inside a repeated element, such as a member card, choose this instance only or the same element in every instance.
    - **Widths:** all widths or one width range.
-   - **State:** for an element with its own hover styles, choose **Base** or **Hover**. **Hover** shows the element as if the pointer were over it, and edits change only its hover values. A hover change appears with "hover" in **Changes** and **Requests**.
+   - **State:** for an element with its own state styles, choose **Base** or a state. Edits then change only that state's values. A state change appears with the state name in **Changes** and **Requests**.
+     - **Hover:** the pointer is over the element.
+     - **Focus:** keyboard focus, for an element that can take focus. The selection outline is hidden, so the element's own focus ring shows. The layered panel adds a **Focus ring** section.
+     - **Pressed:** the pointer presses the element. The element also shows its hover styles.
 5. Edit values in the inspector. Each edit becomes a change at once. A changed row has a reset button. Use **Note** for a change that the properties cannot express.
 6. The **Changes** list collects all changes per variant, across pages. The list survives a reload of the board. Choose a change to open its page and select its element. Clear **Show changes in previews** to compare with the source.
 7. Use **Panel design** above the inspector to compare inspector designs. **Field list** is the default. **Layered panel** is a design exercise: **Layer** 0 is an empty panel, and each higher layer adds one section. The board URL keeps the design and layer as `inspector` and `layer`, for example `/review/?variants=pocket-atlas,field-quest&width=390&inspector=layered&layer=2`. Both designs record the same changes.

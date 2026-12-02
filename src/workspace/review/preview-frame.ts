@@ -1,8 +1,8 @@
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Effect, Queue, Schema, Stream } from 'effect';
-import { Identity, Source, State, Theme, Viewport, forceHover } from './change-set';
-import { ensureHoverTwins, hasHoverStyles } from './hover-twins';
+import { ForcedStateSchema, Identity, Source, State, Theme, Viewport, forceAttribute } from './change-set';
+import { availableStates, ensureStateTwins, setState } from './state-twins';
 import { editableProperties } from './properties';
 import { readReviewCommit } from './queue/client';
 import { Commit } from './queue/protocol';
@@ -13,7 +13,7 @@ const frameStyle = `
 .dev-switcher, iframe[data-effect-ui-devtools] { display: none !important; }
 [data-review-hover] { outline: 2px dashed #e4572e !important; outline-offset: 2px; }
 #review-pick { position: fixed; inset: 0; z-index: 2147483647; cursor: crosshair; }
-[data-review-selected] { outline: 3px solid #e4572e !important; outline-offset: 2px; }
+[data-review-selected]:not([data-review-force-focus]) { outline: 3px solid #e4572e !important; outline-offset: 2px; }
 `;
 export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
 
@@ -33,8 +33,10 @@ export const Selection = Schema.Struct({
   before: Schema.Record(Schema.String, Schema.String),
   /** Properties whose computed value differs between the elements that the all-instances scope matches. */
   mixed: Schema.Array(Schema.String),
-  /** The same values with Hover forced, or null when no authored :hover rule applies to the element itself. */
-  hover: Schema.NullOr(Schema.Struct({ before: Schema.Record(Schema.String, Schema.String), mixed: Schema.Array(Schema.String) })),
+  /** The same values in each state that authored rules style on the element itself. */
+  states: Schema.Array(Schema.Struct({
+    interaction: ForcedStateSchema, before: Schema.Record(Schema.String, Schema.String), mixed: Schema.Array(Schema.String),
+  })),
   /** True when the element has its own text, not only text in child elements. */
   textual: Schema.Boolean,
   parent: Schema.NullOr(Schema.Struct({ display: Schema.String, direction: Schema.String })),
@@ -46,8 +48,8 @@ export const FrameConfig = Schema.Struct({
   css: Schema.String,
   picking: Schema.Boolean,
   selected: Schema.NullOr(Schema.String),
-  /** The elements to show in their Hover state. */
-  hovered: Schema.NullOr(Schema.String),
+  /** The elements to show in a forced state. In Focus, the selection outline gives way to the focus ring. */
+  forced: Schema.NullOr(Schema.Struct({ selector: Schema.String, interaction: ForcedStateSchema })),
   request: Schema.NullOr(Request),
 });
 export const FrameEvent = UiSchema.TaggedEnum({
@@ -88,23 +90,28 @@ function selectionOf(element: Element): typeof Selection.Type {
   const win = doc.defaultView!;
   const identity = identify(element);
   const matches = identity.reviewKey ? [...doc.querySelectorAll(selectorFor(identity, 'all'))] : [element];
-  // Read the source values: drafts off, no forced Hover, and no transitions, so each value is final at once.
+  // Read the source values: drafts off, no forced state, no review outlines, and no transitions, so each
+  // value is final at once.
   const sheet = (doc.getElementById('review-draft') as HTMLStyleElement | null)?.sheet;
   const wasDisabled = sheet?.disabled ?? false;
   if (sheet) sheet.disabled = true;
   upsertStyle(doc, 'review-still', '*, *::before, *::after { transition: none !important; }');
-  const hovered = [...doc.querySelectorAll(`[${forceHover}]`)];
-  hovered.forEach(node => node.removeAttribute(forceHover));
+  const marks = [...Object.values(forceAttribute), 'data-review-selected', 'data-review-hover'];
+  const marked = marks.map(mark => {
+    const nodes = [...doc.querySelectorAll(`[${mark}]`)];
+    nodes.forEach(node => node.removeAttribute(mark));
+    return { mark, nodes };
+  });
   const base = valuesOf(win, element, matches);
-  let hover = null;
-  if (hasHoverStyles(element)) {
-    matches.forEach(node => node.setAttribute(forceHover, ''));
-    hover = valuesOf(win, element, matches);
-    matches.forEach(node => node.removeAttribute(forceHover));
-  }
+  const states = availableStates(element).map(interaction => {
+    setState(matches, interaction);
+    const values = valuesOf(win, element, matches);
+    setState(matches, null);
+    return { interaction, ...values };
+  });
   const parentStyle = element.parentElement ? win.getComputedStyle(element.parentElement) : null;
   const parent = parentStyle ? { display: parentStyle.display, direction: parentStyle.flexDirection } : null;
-  hovered.forEach(node => node.setAttribute(forceHover, ''));
+  marked.forEach(({ mark, nodes }) => nodes.forEach(node => node.setAttribute(mark, '')));
   if (sheet) sheet.disabled = wasDisabled;
   // Apply the restored styles while transitions are still off, so the preview does not animate back.
   win.getComputedStyle(element).getPropertyValue('color');
@@ -127,7 +134,7 @@ function selectionOf(element: Element): typeof Selection.Type {
     state: owner && frame ? frame.stateOf(owner.instance) as typeof State.Type | null : null,
     before: base.before,
     mixed: base.mixed,
-    hover,
+    states,
     textual: [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()),
     parent,
     crumbs: ancestry(element).map(node => ({ selector: selectorFor(identify(node), 'one'), label: describe(node) })),
@@ -201,9 +208,9 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     };
 
     let previousSelection: string | null | undefined;
-    let previousHovered: string | null | undefined;
+    let previousForced: string | undefined;
     apply = () => {
-      ensureHoverTwins(doc);
+      ensureStateTwins(doc);
       upsertStyle(doc, 'review-draft', config.css);
       showLayer(config.picking && config.path !== null);
       if (!config.picking) clearMarks(doc, 'data-review-hover');
@@ -214,12 +221,11 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
           doc.querySelectorAll(config.selected).forEach(node => node.setAttribute('data-review-selected', ''));
         }
       }
-      if (previousHovered !== config.hovered) {
-        previousHovered = config.hovered;
-        clearMarks(doc, forceHover);
-        if (config.hovered && pathOf(win) === config.path) {
-          doc.querySelectorAll(config.hovered).forEach(node => node.setAttribute(forceHover, ''));
-        }
+      const forced = config.forced && pathOf(win) === config.path ? config.forced : null;
+      if (previousForced !== JSON.stringify(forced)) {
+        previousForced = JSON.stringify(forced);
+        setState(doc.querySelectorAll(Object.values(forceAttribute).map(attribute => `[${attribute}]`).join(', ')), null);
+        if (forced) setState(doc.querySelectorAll(forced.selector), forced.interaction);
       }
       if (config.path !== sentPath) {
         sentPath = config.path;
@@ -265,7 +271,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     const observer = new MutationObserver(check);
     observer.observe(doc.body, { childList: true, subtree: true });
     // A Vite hot update replaces a style sheet and drops its twin rules.
-    const styles = new MutationObserver(() => ensureHoverTwins(doc));
+    const styles = new MutationObserver(() => ensureStateTwins(doc));
     styles.observe(doc.head, { childList: true, subtree: true, characterData: true });
     detach = () => {
       listeners.abort();

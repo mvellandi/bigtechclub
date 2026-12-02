@@ -125,3 +125,85 @@ test('selection reads the normal state of an element with hover styles', async (
   const fill = page.getByRole('region', { name: 'Inspector' }).getByRole('region', { name: 'Fill' });
   await expect(fill.getByRole('button', { name: 'Add fill' })).toBeVisible();
 });
+
+const explore = (page: Page) => frame(page, 'Pocket Atlas').getByRole('link', { name: 'Explore the landscape' });
+const stillPreview = (page: Page, css = '') => frame(page, 'Pocket Atlas').locator('body').evaluate((body, extra) => {
+  const style = body.ownerDocument.createElement('style');
+  style.textContent = `*, *::before, *::after { transition: none !important; } ${extra}`;
+  body.ownerDocument.head.append(style);
+}, css);
+
+async function selectExplore(page: Page) {
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await explore(page).click({ force: true });
+  await waitForSettled(page);
+}
+
+test('Focus shows the keyboard focus ring, without the selection outline, and edits it', async ({ page }) => {
+  await page.goto(board);
+  await stillPreview(page);
+  const link = explore(page);
+  const ring = () => link.evaluate(node => {
+    const style = getComputedStyle(node);
+    return `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`;
+  });
+  // Keyboard focus: focus the link, leave it with Shift+Tab, and return with Tab.
+  await link.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  expect(await link.evaluate(node => node.matches(':focus-visible'))).toBe(true);
+  const keyboardRing = await ring();
+  expect(keyboardRing).toMatch(/^solid 2px/);
+  await link.evaluate(node => (node as HTMLElement).blur());
+
+  await selectExplore(page);
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const states = inspector.getByRole('group', { name: 'State' });
+  // The app has no :active rule for this link, so Pressed is not offered.
+  await expect(states.getByRole('button')).toHaveCount(3);
+  await expect(states.getByRole('button', { name: 'Pressed' })).toHaveCount(0);
+  await expect(inspector.getByRole('region', { name: 'Focus ring' })).toHaveCount(0);
+  await states.getByRole('button', { name: 'Focus' }).click();
+  await waitForSettled(page);
+  expect(await link.evaluate(node => node.matches(':focus'))).toBe(false);
+  expect(await ring()).toBe(keyboardRing);
+  const focusRing = inspector.getByRole('region', { name: 'Focus ring' });
+  await focusRing.getByLabel('Focus ring color').fill('#00ff00');
+  await waitForSettled(page);
+  await expect.poll(ring).toBe('solid 2px rgb(0, 255, 0)');
+  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toContainText('focus');
+
+  await states.getByRole('button', { name: 'Base' }).click();
+  await waitForSettled(page);
+  await expect.poll(ring).toBe('solid 3px rgb(228, 87, 46)');
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  await link.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect.poll(ring).toBe('solid 2px rgb(0, 255, 0)');
+});
+
+test('Pressed shows the active state together with hover, and only elements that can take focus offer Focus', async ({ page }) => {
+  await page.goto(board);
+  await stillPreview(page, '.button-outline:active { background-color: rgb(0, 0, 255); }');
+  const link = explore(page);
+  const background = () => link.evaluate(node => getComputedStyle(node).backgroundColor);
+  await link.hover();
+  await page.mouse.down();
+  await expect.poll(background).toBe('rgb(0, 0, 255)');
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+
+  await selectExplore(page);
+  const states = page.getByRole('region', { name: 'Inspector' }).getByRole('group', { name: 'State' });
+  await states.getByRole('button', { name: 'Pressed' }).click();
+  await waitForSettled(page);
+  expect(await link.evaluate(node => node.matches(':active'))).toBe(false);
+  expect(await background()).toBe('rgb(0, 0, 255)');
+
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await frame(page, 'Pocket Atlas').getByRole('heading', { level: 1 }).click({ force: true });
+  await waitForSettled(page);
+  await expect(states).toHaveCount(0);
+  expect(await link.evaluate(node => node.hasAttribute('data-review-force-active'))).toBe(false);
+});

@@ -12,11 +12,30 @@ export const Identity = Schema.Struct({
   label: Schema.String,
 });
 
-/** The interaction state that a change styles. `base` is the state with no interaction forced. */
-export const Interaction = Schema.Literals(['base', 'hover']);
+/**
+ * The interaction state that a change styles. `base`: no interaction. `hover`: the pointer is over the element.
+ * `focus`: keyboard focus. `pressed`: the pointer presses the element, so it is also hovered.
+ */
+export const Interaction = Schema.Literals(['base', 'hover', 'focus', 'pressed']);
 export type Interaction = typeof Interaction.Type;
-/** The attribute that the board sets to preview Hover. Each authored `:hover` rule gets a twin with this attribute. */
-export const forceHover = 'data-review-force-hover';
+export const ForcedStateSchema = Schema.Literals(['hover', 'focus', 'pressed']);
+export type ForcedState = typeof ForcedStateSchema.Type;
+
+/** The attribute that stands for each pseudo-class in the board's twin rules (see hover-twins.ts). */
+export const forceAttribute = {
+  hover: 'data-review-force-hover',
+  focus: 'data-review-force-focus',
+  active: 'data-review-force-active',
+} as const;
+/** The attributes that the board sets on an element to show each state. */
+export const stateAttributes: Record<ForcedState, readonly string[]> = {
+  hover: [forceAttribute.hover],
+  focus: [forceAttribute.focus],
+  pressed: [forceAttribute.hover, forceAttribute.active],
+};
+/** The pseudo-class that a change in each state styles in source CSS. */
+const statePseudo: Record<ForcedState, string> = { hover: ':hover', focus: ':focus-visible', pressed: ':active' };
+const stateTarget: Record<ForcedState, string> = { hover: forceAttribute.hover, focus: forceAttribute.focus, pressed: forceAttribute.active };
 
 export const Scope = Schema.Struct({
   instances: Schema.Literals(['one', 'all']),
@@ -84,10 +103,14 @@ export const mediaOptions = [
 
 export const mediaLabel = (media: string) => mediaOptions.find(option => option.value === media)?.label ?? media;
 
-export const interactionOptions = [
+export const interactionOptions: readonly { label: string; value: Interaction }[] = [
   { label: 'Base', value: 'base' },
   { label: 'Hover', value: 'hover' },
-] as const;
+  { label: 'Focus', value: 'focus' },
+  { label: 'Pressed', value: 'pressed' },
+];
+export const interactionLabel = (interaction: Interaction) =>
+  interactionOptions.find(option => option.value === interaction)?.label ?? interaction;
 
 export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style'>) =>
   [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, change.style?.property ?? 'note'].join('|');
@@ -105,7 +128,8 @@ export function changesCss(changes: readonly Change[]) {
     .filter(change => change.style)
     .map(change => {
       const { selector } = change.element;
-      const target = change.scope.interaction === 'hover' ? `${selector}:hover, ${selector}[${forceHover}]` : selector;
+      const state = change.scope.interaction;
+      const target = state === 'base' ? selector : `${selector}${statePseudo[state]}, ${selector}[${stateTarget[state]}]`;
       const rule = `${target} { ${change.style!.property}: ${change.style!.after} !important; }`;
       return change.scope.media ? `@media ${change.scope.media} { ${rule} }` : rule;
     })
@@ -128,7 +152,7 @@ export function createChangeSet(changes: readonly Change[]) {
       'element.state records the owning component instance when the reviewer selected the element: its encoded Model and props, and its message log entries in Wire format. Replay them with Story.fromLog(Component, element.state.entries, { path: element.state.path }) from effect/ui/testing to reach that state, and use it in a Story or Scene test for the change.',
       'While the same review session is open, the Effect UI DevTools MCP server can show that state: call show_entry with element.state.session and element.state.seq, then resume.',
       'Respect the scope. "instances: one" changes only the element with that review key. "instances: all" changes every element of that review ID in this variant. "media" limits the change to those widths.',
-      'scope.interaction gives the state that the change styles. "base" is the element with no interaction. "hover" is the element while the pointer is over it: change the :hover rule that applies to the element, and keep its base value. "before" is the computed value in that state.',
+      'scope.interaction gives the state that the change styles. "base" is the element with no interaction. "hover" is the element while the pointer is over it: change its :hover rule. "focus" is keyboard focus: change its :focus-visible rule. "pressed" is the element while the pointer presses it: change its :active rule. Keep the values of the other states. "before" is the computed value in that state.',
       'Pages and components can be shared by several variants. Change only this variant: prefer the variant\'s own files and stylesheet. If a shared file must change, keep other variants unchanged.',
       'Do not use data-review-id, data-review-key, or data-route-id attributes in style or behavior selectors.',
       'Group related changes into one coherent edit when they express one design intent, for example several spacing values on one element.',

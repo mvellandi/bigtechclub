@@ -399,8 +399,8 @@ const ReviewBoard = Html.component({
                       css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
                       picking: picking && focused,
                       selected: selected?.variant === group.id ? selectorFor(selected.identity, model.scope.instances) : null,
-                      hovered: selected?.variant === group.id && model.scope.interaction === 'hover'
-                        ? selectorFor(selected.identity, model.scope.instances) : null,
+                      forced: selected?.variant === group.id && model.scope.interaction !== 'base'
+                        ? { selector: selectorFor(selected.identity, model.scope.instances), interaction: model.scope.interaction } : null,
                       request: request?.variant === group.id ? request : null,
                     },
                   },

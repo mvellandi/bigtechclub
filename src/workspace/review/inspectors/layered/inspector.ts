@@ -5,13 +5,13 @@ import { Html } from 'effect/ui/html';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ALargeSmall, ArrowDown, ArrowRight, ArrowUpDown,
   BetweenHorizontalStart, BetweenVerticalStart, Bold, Boxes, Droplet, FoldHorizontal, FoldVertical, LayoutGrid,
-  LetterText, Monitor, MousePointer2, MousePointer2Off, MoveHorizontal, PanelLeftRightDashed, PanelTopBottomDashed, Ruler, Smartphone, Square,
+  LetterText, Maximize, Monitor, MousePointer2, MousePointer2Off, MousePointerClick, MoveHorizontal, ScanLine, PanelLeftRightDashed, PanelTopBottomDashed, Ruler, Smartphone, Square,
   SquareDashed, SquareMousePointer, SquareRoundCorner, Tablet, UnfoldHorizontal, UnfoldVertical, WrapText, AlignHorizontalSpaceBetween,
 } from 'lucide';
 import { icon } from '../../../../ui/icon';
-import type { Board } from '../../board-state';
+import { interactionsOf, type Board } from '../../board-state';
 import { Message } from '../../board-message';
-import { interactionOptions, mediaOptions } from '../../change-set';
+import { Interaction, interactionLabel, mediaOptions } from '../../change-set';
 import { selectorFor } from '../../selection';
 import {
   alignmentMatrix, colorInput, iconChoices, set, iconToggle, numberInput, optionalSection, read, resetAction, tip,
@@ -24,6 +24,7 @@ import {
 import './layered.css';
 
 const widthIcons = [MoveHorizontal, Smartphone, Tablet, Monitor];
+const stateIcons = { base: MousePointer2Off, hover: MousePointer2, focus: ScanLine, pressed: MousePointerClick };
 
 function targetLayer(c: Ctx, variantName: string) {
   const { h, model, selected } = c;
@@ -57,12 +58,10 @@ function targetLayer(c: Ctx, variantName: string) {
         choices: mediaOptions.map((option, index) => ({ value: option.value, label: option.label, icon: widthIcons[index] })),
         choose: value => Message.ScopeChanged({ scope: { ...scope, media: value } }),
       }),
-      selected.hover && iconChoices(c, {
+      selected.states.length > 0 && iconChoices(c, {
         id: 'interaction', label: 'State', value: scope.interaction,
-        choices: interactionOptions.map(option => ({
-          value: option.value, label: option.label, icon: option.value === 'hover' ? MousePointer2 : MousePointer2Off,
-        })),
-        choose: value => Message.ScopeChanged({ scope: { ...scope, interaction: value === 'hover' ? 'hover' : 'base' } }),
+        choices: interactionsOf(selected).map(state => ({ value: state, label: interactionLabel(state), icon: stateIcons[state] })),
+        choose: value => Message.ScopeChanged({ scope: { ...scope, interaction: Interaction.literals.find(state => state === value) ?? 'base' } }),
       }),
     ),
   );
@@ -213,7 +212,41 @@ function appearanceLayer(c: Ctx) {
         }),
       ),
     }),
+    c.model.scope.interaction === 'focus' && outlineSection(c),
   ];
+}
+
+// The focus ring. It appears in the Focus state only, where an outline is the usual focus indicator.
+function outlineSection(c: Ctx) {
+  const { h } = c;
+  const style = read(c, 'outline-style');
+  const width = read(c, 'outline-width');
+  const color = read(c, 'outline-color');
+  const offset = read(c, 'outline-offset');
+  const present = style.mixed || (normalize(style.value) !== 'none' && (pixels(width.value) ?? 0) > 0);
+  return optionalSection(c, {
+    id: 'outline', title: 'Focus ring', present,
+    add: [{ property: 'outline-style', value: 'solid' }, { property: 'outline-width', value: '2px' }],
+    remove: [{ property: 'outline-style', value: 'none' }],
+    children: () => [
+      h.div.class('row').children(
+        colorInput(c, {
+          id: 'outline', label: 'Focus ring color', hex: colorOf(color.value)?.hex ?? null, mixed: color.mixed,
+          styles: hex => [{ property: 'outline-color', value: hex }],
+        }),
+        numberInput(c, {
+          id: 'outline-width', label: 'Focus ring width', icon: Square, value: pixels(width.value) ?? 0,
+          mixed: width.mixed, min: 0, unit: 'px', styles: value => [{ property: 'outline-width', value: px(value) }],
+        }),
+      ),
+      h.div.class('row').children(
+        numberInput(c, {
+          id: 'outline-offset', label: 'Focus ring offset', icon: Maximize, value: pixels(offset.value) ?? 0,
+          mixed: offset.mixed, unit: 'px', styles: value => [{ property: 'outline-offset', value: px(value) }],
+        }),
+      ),
+    ],
+  });
 }
 
 function textLayer(c: Ctx) {
@@ -270,6 +303,7 @@ const detailProperties = [
   'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'width', 'height', 'flex-grow',
   'opacity', 'border-radius', 'background-color', 'border-style', 'border-width', 'border-color',
   'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'text-align',
+  'outline-style', 'outline-width', 'outline-color', 'outline-offset',
 ];
 
 function detailsLayer(c: Ctx) {

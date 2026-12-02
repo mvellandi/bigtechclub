@@ -120,8 +120,11 @@ export function findChange(model: Board, target: Selected, scope: Scope, propert
 
 /** The selection's source values and mixed properties in the scope's interaction state. */
 export function valuesFor(selected: Selected, scope: Scope) {
-  return scope.interaction === 'hover' && selected.hover ? selected.hover : selected;
+  return selected.states.find(state => state.interaction === scope.interaction) ?? selected;
 }
+
+/** The interaction states that the inspector offers for the selection: Base, then each styled state. */
+export const interactionsOf = (selected: Selected) => ['base' as const, ...selected.states.map(state => state.interaction)];
 
 export function select(model: Board, variant: string, selection: typeof Selection.Type, scope?: Scope): Board {
   const { identity } = selection;
@@ -130,8 +133,8 @@ export function select(model: Board, variant: string, selection: typeof Selectio
     && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)).at(-1);
   const selected = { ...selection, variant };
   const chosen = scope ?? previous?.scope ?? defaultScope;
-  // An element without an authored :hover rule has only its base state.
-  const nextScope = selection.hover ? chosen : { ...chosen, interaction: 'base' as const };
+  // Keep the chosen state only when authored rules style it on this element.
+  const nextScope = selection.states.some(state => state.interaction === chosen.interaction) ? chosen : { ...chosen, interaction: 'base' as const };
   return {
     ...model, selected, scope: nextScope, picking: false, status: '', request: null,
     note: findChange(model, selected, nextScope, null)?.note ?? '',

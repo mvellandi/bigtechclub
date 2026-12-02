@@ -61,6 +61,16 @@ export const propertyGroups: { name: string; properties: EditableProperty[] }[] 
       { name: 'opacity', label: 'Opacity' },
     ],
   },
+  {
+    // A focus ring is usually an outline. Edit it in the Focus state.
+    name: 'Outline',
+    properties: [
+      { name: 'outline-style', label: 'Outline style', options: ['none', 'solid', 'dashed', 'dotted', 'auto'] },
+      { name: 'outline-width', label: 'Outline width' },
+      { name: 'outline-color', label: 'Outline color' },
+      { name: 'outline-offset', label: 'Outline offset' },
+    ],
+  },
 ];
 
 export const editableProperties = propertyGroups.flatMap(group => group.properties.map(property => property.name));

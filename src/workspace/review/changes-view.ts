@@ -2,13 +2,13 @@ import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { appFor, type Board } from './board-state';
 import { Message } from './board-message';
-import { mediaLabel, type Change } from './change-set';
+import { interactionLabel, mediaLabel, type Change } from './change-set';
 import { closedStatuses, unsubmitted } from './queue/board-command';
 import type { RequestRecord } from './queue/protocol';
 
 function instanceScopeText(change: Change) {
   return (change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '')
-    + (change.scope.interaction === 'hover' ? ' · hover' : '');
+    + (change.scope.interaction === 'base' ? '' : ` · ${interactionLabel(change.scope.interaction).toLowerCase()}`);
 }
 
 const statusLabels: Record<RequestRecord['status'], string> = {

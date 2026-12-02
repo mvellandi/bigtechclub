@@ -1,9 +1,9 @@
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Schema } from 'effect';
-import { findChange, valuesFor, type Board, type Selected } from './board-state';
+import { findChange, interactionsOf, valuesFor, type Board, type Selected } from './board-state';
 import { Message } from './board-message';
-import { interactionOptions, mediaOptions } from './change-set';
+import { Interaction, interactionLabel, mediaOptions } from './change-set';
 import { propertyGroups } from './properties';
 import { selectorFor } from './selection';
 
@@ -95,9 +95,9 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
       h.label('Widths', h.select.value(scope.media).on('change', ({ value }) =>
         Message.ScopeChanged({ scope: { ...scope, media: value } }),
       ).children(mediaOptions.map(option => h.option.attr('value', option.value).children(option.label)))),
-      selected.hover && h.label('State', h.select.value(scope.interaction).on('change', ({ value }) =>
-        Message.ScopeChanged({ scope: { ...scope, interaction: value === 'hover' ? 'hover' : 'base' } }),
-      ).children(interactionOptions.map(option => h.option.attr('value', option.value).children(option.label)))),
+      selected.states.length > 0 && h.label('State', h.select.value(scope.interaction).on('change', ({ value }) =>
+        Message.ScopeChanged({ scope: { ...scope, interaction: Interaction.literals.find(state => state === value) ?? 'base' } }),
+      ).children(interactionsOf(selected).map(state => h.option.attr('value', state).children(interactionLabel(state))))),
     ),
     propertyGroups.map(group => h.details.attr('open', '').children(
       h.summary(group.name),
