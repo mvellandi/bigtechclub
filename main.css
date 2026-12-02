@@ -2,6 +2,8 @@
 
 /* Scan only application sources, so documentation and tests do not change the built CSS. */
 @source "./src";
+/* Development workspace sources do not load this stylesheet. */
+@source not "./src/workspace";
 @source "./index.html";
 @source "./club-web/index.html";
 @source "./twitter/index.html";

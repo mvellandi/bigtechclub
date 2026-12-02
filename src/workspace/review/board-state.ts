@@ -5,6 +5,7 @@ import { Change, Scope } from './change-set';
 import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
 import { QueueView } from './queue/protocol';
+import { InspectorId, readInspector } from './inspectors';
 
 export const Width = Schema.Literals([390, 768, 1280]);
 const widths = Width.literals;
@@ -27,6 +28,7 @@ export function readBoard(url: URL) {
     width: widths.find(value => value === width) ?? 390 as const,
     path: query.get('path') || '/',
     scenario: query.get('scenario') || '',
+    ...readInspector(query),
   };
 }
 
@@ -36,6 +38,8 @@ export const locationFields = {
   width: Width,
   path: Schema.String,
   scenario: Schema.String,
+  inspector: InspectorId,
+  layer: Schema.Int,
 };
 const SelectionRequest = Schema.Struct({
   variant: Schema.String,

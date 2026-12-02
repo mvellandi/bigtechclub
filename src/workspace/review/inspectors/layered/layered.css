@@ -1,0 +1,33 @@
+/* Layered inspector. Layer 0 is the empty gray container. Each layer adds one section. */
+.layered-inspector { display: grid; align-content: start; gap: .5rem; min-height: 18rem; padding: .5rem; border-radius: .5rem; background: #e4e3e8; font-size: .85rem; }
+.layered-inspector .layer { display: grid; gap: .5rem; padding: .65rem .75rem; border-radius: .4rem; background: #fff; }
+.layered-inspector .empty { align-self: center; justify-self: center; color: #6b6680; }
+.layered-inspector h3 { margin: 0; font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: #6b6680; }
+.layered-inspector .summary { display: grid; gap: .1rem; }
+.layered-inspector .summary span { color: #6b6680; }
+.layered-inspector .control { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 1.5rem; align-items: center; gap: .25rem .5rem; }
+.layered-inspector .control-label { color: #4a4460; }
+.layered-inspector .control.changed .control-label { color: var(--accent); font-weight: 600; }
+.layered-inspector .control .hint { grid-column: 2 / -1; color: #6b6680; }
+.layered-inspector .choices { display: flex; width: fit-content; padding: 2px; border-radius: .4rem; background: #efeef3; }
+.layered-inspector .choices button { display: grid; place-items: center; min-width: 2rem; height: 1.75rem; padding: 0 .4rem; border: 0; border-radius: .3rem; background: none; color: #4a4460; font-size: .8rem; }
+.layered-inspector .choices button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px #2a224033; }
+.layered-inspector .choices.text button { white-space: nowrap; }
+.layered-inspector .choices[data-disabled] { opacity: .45; }
+.layered-inspector .reset { display: grid; place-items: center; padding: .15rem; border: 0; background: none; color: var(--accent); }
+.layered-inspector .number { grid-column: 1 / 3; display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; gap: .5rem; }
+.layered-inspector .scrub { cursor: ew-resize; user-select: none; }
+.layered-inspector .scrub label { cursor: inherit; }
+.layered-inspector .scrub-cursor { margin: 0; padding: 0; border: 0; background: none; }
+.layered-inspector .stepper { display: flex; align-items: center; width: fit-content; border-radius: .4rem; background: #efeef3; }
+.layered-inspector .stepper button { width: 1.75rem; height: 1.75rem; padding: 0; border: 0; background: none; }
+.layered-inspector .stepper input { width: 3rem; padding: .2rem; border: 0; background: none; font: inherit; text-align: right; }
+.layered-inspector .stepper .unit { padding-right: .25rem; color: #6b6680; }
+.layered-inspector .crumbs { display: flex; flex-wrap: wrap; gap: .25rem; }
+.layered-inspector details { border-top: 1px solid var(--line); padding-top: .5rem; }
+.layered-inspector dl { display: grid; gap: .2rem; margin: .25rem 0 0; }
+.layered-inspector .details dl div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: .5rem; }
+.layered-inspector dd { margin: 0; overflow-wrap: anywhere; }
+
+.design-switch { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.design-switch .layer-question { flex-basis: 100%; margin: 0; color: #6b6680; }

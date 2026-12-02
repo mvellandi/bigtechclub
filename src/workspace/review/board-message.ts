@@ -3,6 +3,7 @@ import { Schema } from 'effect';
 import { Width } from './board-state';
 import { Change, Scope } from './change-set';
 import { FrameEvent } from './preview-frame';
+import { InspectorId } from './inspectors';
 import { QueueView, Reference, RequestRecord } from './queue/protocol';
 
 export const Message = UiSchema.TaggedEnum({
@@ -13,6 +14,7 @@ export const Message = UiSchema.TaggedEnum({
   StartedPreview: { url: Schema.String },
   WentTo: { path: Schema.String },
   PickingToggled: {},
+  InspectorChanged: { inspector: InspectorId, layer: Schema.Int },
   Frame: { variant: Schema.String, event: FrameEvent },
   ChoseAncestor: { selector: Schema.String },
   ClearedSelection: {},

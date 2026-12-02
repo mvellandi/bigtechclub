@@ -15,7 +15,8 @@ The review board compares design variants of one app on the same route and recor
    - **Widths:** all widths or one width range.
 5. Edit values in the inspector. Each edit becomes a change at once. A changed row has a reset button. Use **Note** for a change that the properties cannot express.
 6. The **Changes** list collects all changes per variant, across pages. The list survives a reload of the board. Choose a change to open its page and select its element. Clear **Show changes in previews** to compare with the source.
-7. Choose **Copy change set** or **Download** for a variant. Give the set to a coding agent in one request.
+7. Use **Panel design** above the inspector to compare inspector designs. **Field list** is the default. **Layered panel** is a design exercise: **Layer** 0 is an empty panel, and each higher layer adds one section. The board URL keeps the design and layer as `inspector` and `layer`, for example `/review/?variants=pocket-atlas,field-quest&width=390&inspector=layered&layer=2`. Both designs record the same changes.
+8. Choose **Copy change set** or **Download** for a variant. Give the set to a coding agent in one request.
 
 The change set format is version 4. It is defined in `src/workspace/review/change-set.ts`. The development iframe bridge supplies the Effect UI component name and instance path. The `file` and `line` fields are `null`.
 

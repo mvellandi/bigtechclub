@@ -10,6 +10,8 @@ import {
 import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, upsertChange } from './change-set';
 import { changesView } from './changes-view';
 import { inspector } from './inspector';
+import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
+import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
 import { currentRequest, QueueCommand, retireVerified, snapshot } from './queue/board-command';
@@ -19,10 +21,12 @@ import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
 
-const shareUrl = Command.make('ShareBoardState', { args: locationFields }, ({ app, variants, width, path, scenario }) =>
+const shareUrl = Command.make('ShareBoardState', { args: locationFields }, ({ app, variants, width, path, scenario, inspector, layer }) =>
   Effect.sync(() => {
     const query = new URLSearchParams({ app, variants: variants.join(','), width: String(width), path });
     if (scenario) query.set('scenario', scenario);
+    if (inspector !== 'fields') query.set('inspector', inspector);
+    if (designFor(inspector).layers.length) query.set('layer', String(layer));
     history.replaceState(null, '', '?' + query);
     return Component.noop;
   }),
@@ -82,8 +86,8 @@ const measure = Mount.makeStream('MeasureReviewFrames', {}, (node: HTMLDivElemen
   )),
 );
 
-function locationOf({ app, variants, width, path, scenario }: Board) {
-  return { app, variants, width, path, scenario };
+function locationOf({ app, variants, width, path, scenario, inspector, layer }: Board) {
+  return { app, variants, width, path, scenario, inspector, layer };
 }
 
 function updateLocation(model: Board) {
@@ -101,6 +105,24 @@ function newChange(model: Board, target: NonNullable<Board['selected']>, change:
     scope: model.scope,
     ...change,
   };
+}
+
+// Development chrome for the inspector design exercise. It is not part of any inspector design.
+function designSwitch(h: Html.H<Message>, model: Board) {
+  const design = designFor(model.inspector);
+  const lastLayer = (id: InspectorId) => Math.max(designFor(id).layers.length - 1, 0);
+  return h.div.class('design-switch').children(
+    h.label('Panel design', h.select.attr('aria-label', 'Panel design').value(model.inspector).on('change', ({ value }) => {
+      const id = inspectorDesigns.find(entry => entry.id === value)?.id ?? 'fields';
+      return Message.InspectorChanged({ inspector: id, layer: lastLayer(id) });
+    }).children(inspectorDesigns.map(entry => h.option.attr('value', entry.id).children(entry.name)))),
+    design.layers.length > 0 && [
+      h.label('Layer', h.select.attr('aria-label', 'Layer').value(String(model.layer)).on('change', ({ value }) =>
+        Message.InspectorChanged({ inspector: model.inspector, layer: Number(value) }),
+      ).children(design.layers.map((layer, index) => h.option.attr('value', String(index)).children(`${index} · ${layer.name}`)))),
+      h.p.class('layer-question').children(design.layers[model.layer]?.question ?? ''),
+    ],
+  );
 }
 
 const ReviewBoard = Html.component({
@@ -156,6 +178,10 @@ const ReviewBoard = Html.component({
       return $.set(next).run(updateLocation(next));
     },
     PickingToggled: ($) => $.evolve({ picking: !$.model.picking }),
+    InspectorChanged: ($, { inspector, layer }) => {
+      const next = { ...$.model, inspector, layer };
+      return $.set(next).run(updateLocation(next));
+    },
     Frame: ($, { variant, event }) => {
       const model = $.model;
       if (!model.variants.includes(variant)) return model;
@@ -358,7 +384,9 @@ const ReviewBoard = Html.component({
           }),
         ),
         h.aside.class('panel').attr('aria-label', 'Review panel').children(
-          selected ? inspector(h, model, selected, variantName)
+          designSwitch(h, model),
+          model.inspector === 'layered' ? layeredInspector(h, model, variantName)
+            : selected ? inspector(h, model, selected, variantName)
             : h.p('Choose ', h.strong('Select element'), ', then click any element in a preview. Use the breadcrumb to select a parent element.'),
           changesView(h, model, h.props.openedCommit),
         ),
