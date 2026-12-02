@@ -8,7 +8,7 @@ const NonEmpty = Schema.String.check(Schema.isPattern(/\S/));
 const Revision = Schema.Int.check(Schema.isGreaterThan(0));
 export const Reference = Schema.Struct({ id: NonEmpty, revision: Revision });
 export const Phase = Schema.Literals([
-  'proposed', 'queued', 'claimed', 'applied', 'stale', 'blocked', 'verified', 'rejected', 'superseded',
+  'proposed', 'queued', 'claimed', 'applied', 'stale', 'blocked', 'verified', 'rejected', 'withdrawn', 'superseded',
 ]);
 export const Draft = Schema.Struct({
   ...Change.fields,
@@ -48,7 +48,12 @@ export const RequestRecord = Schema.Struct({
   expiresAt: Schema.NullOr(Schema.Finite),
 });
 export type RequestRecord = typeof RequestRecord.Type;
-export const QueueView = Schema.Struct({ commit: Commit, requests: Schema.Array(RequestRecord) });
+export const QueueView = Schema.Struct({
+  commit: Commit,
+  /** Tested commits of applied requests that the checkout includes. */
+  included: Schema.Array(Commit),
+  requests: Schema.Array(RequestRecord),
+});
 export type QueueView = typeof QueueView.Type;
 
 export class QueueError extends Error {
@@ -87,6 +92,7 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('list') }),
   Schema.Struct({ type: Schema.Literal('submit'), submission: Submission }),
   Schema.Struct({ type: Schema.Literal('claim'), ref: Reference }),
+  Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
   Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),
   Schema.Struct({
     type: Schema.Literal('review'),

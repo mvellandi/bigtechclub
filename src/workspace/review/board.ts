@@ -16,7 +16,7 @@ import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
-import { currentRequest, QueueCommand, retireVerified, snapshot, unsubmitted } from './queue/board-command';
+import { currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit } from './queue/client';
 import { Commit, queueChangedEvent } from './queue/protocol';
 import './board.css';
@@ -152,6 +152,7 @@ const ReviewBoard = Html.component({
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null,
       scope: defaultScope, changes: $.props.changes, showChanges: true, note: '', status: '',
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
+      viewedCommit: $.props.openedCommit,
     };
     return $.set(initial).run(updateLocation(initial),
       QueueCommand.make({ action: { type: 'history' } }));
@@ -304,7 +305,7 @@ const ReviewBoard = Html.component({
     QueueChanged: ($) => $.run(QueueCommand.make({ action: { type: 'sync' } })),
     ReviewRequest: ($, { ref, status }) => {
       if ($.model.queueBusy) return $.model;
-      const commit = $.props.openedCommit;
+      const commit = $.model.viewedCommit;
       const request = $.model.queue?.requests.find(request => request.id === ref.id && request.revision === ref.revision);
       const showingDraftStyles = $.model.showChanges && unsubmitted($.model.changes, $.model.queue).some(change => change.variant === request?.submission.variant && change.style);
       if (status === 'verified' && (showingDraftStyles || !commit || commit !== $.model.queue?.commit)) return $.model;
@@ -313,9 +314,19 @@ const ReviewBoard = Html.component({
       }));
     },
     QueueUpdated: ($, { queue, status, place }) => {
-      const changes = retireVerified($.model.changes, queue);
-      if (place === 'sync') return $.evolve({ queue, changes });
-      return $.evolve({ queue, changes, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) });
+      // The dev server serves the checkout's current files, so reloaded previews show queue.commit.
+      const base = { queue, changes: retireClosed($.model.changes, queue), viewedCommit: queue.commit };
+      if (place === 'sync') return $.evolve(base);
+      return $.evolve({ ...base, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) });
+    },
+    WithdrawRequest: ($, { ref }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+      .run(QueueCommand.make({ action: { type: 'withdraw', ref } })),
+    EditRequest: ($, { request }) => $.run(reopenRequest.make({ request })),
+    RequestReopened: ($, { changes: reopened }) => {
+      const ids = new Set(reopened.map(change => change.id));
+      const keys = new Set(reopened.map(changeKey));
+      const changes = [...$.model.changes.filter(change => !ids.has(change.id) && !keys.has(changeKey(change))), ...reopened];
+      return $.evolve({ changes }).run(persist.make({ changes, status: 'The request is back in Changes. Edit it, then submit it again.' }));
     },
     QueueFailed: ($, { status, place }) => place === 'sync' ? $.evolve({ queueStatus: status })
       : $.evolve({ queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) }),
@@ -379,7 +390,7 @@ const ReviewBoard = Html.component({
               ),
               h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
                 PreviewFrame(h, {
-                  key: `${group.id}:${width}:${scenario}`,
+                  key: `${group.id}:${width}:${scenario}:${model.viewedCommit ?? ''}`,
                   props: {
                     title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
                     config: {
@@ -414,7 +425,7 @@ const ReviewBoard = Html.component({
           model.inspector === 'layered' ? layeredInspector(h, model, variantName)
             : selected ? inspector(h, model, selected, variantName)
             : h.p('Choose ', h.strong('Select element'), ', then click any element in a preview. Use the breadcrumb to select a parent element.'),
-          changesView(h, model, h.props.openedCommit),
+          changesView(h, model),
         ),
       ),
     );

@@ -501,7 +501,7 @@ test('a note request shows its prompt and can be verified without a preview togg
   await expectInHistory(page, 'Move the avatar above the name.', 'verified');
 });
 
-test('a changed source precondition is recorded as stale and keeps the draft', async ({ page, context, baseURL }) => {
+test('a stale request keeps its draft in Requests until the reviewer chooses Edit and resubmit', async ({ page, context, baseURL }) => {
   const base = baseURL!;
   await page.goto(board + '&path=/members');
   await phoneDraft(page, '33px');
@@ -528,7 +528,13 @@ test('a changed source precondition is recorded as stale and keeps the draft', a
   await waitForSettled(page);
   const history = await openRequest(page, reason);
   await expect(history).toContainText('stale');
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+  await history.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await waitForSettled(page);
   await expect(page.getByRole('region', { name: draftGroup })).toContainText('33px');
+  await submitDraft(page, 2);
+  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: '33px' }))
+    .toContainText('queued');
 });
 
 test('both Field Quest trail links can be selected and submitted as one scope', async ({ page, context, baseURL }) => {
@@ -598,4 +604,29 @@ test('Submit all sends one request per variant and empties Changes', async ({ pa
   const queued = queueCli<RequestRecord[]>(baseURL!, 'list').filter(request =>
     Object.values(notes).includes(request.submission.changes[0].note ?? ''));
   expect(queued.map(request => request.submission.variant).sort()).toEqual(['field-quest', 'pocket-atlas']);
+});
+
+test('a blocked request can be withdrawn to History without returning to Changes', async ({ page, baseURL }) => {
+  await page.goto(board + '&path=/members');
+  await selectCard(page, 'Field Quest');
+  const note = 'How should the inspector show hover state?';
+  await page.getByLabel('Note').fill(note);
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await waitForSettled(page);
+  await submitDraft(page, 1);
+  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.changes[0].note === note)!;
+  const ref = { id: request.id, revision: request.revision };
+  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
+  queueCli(baseURL!, 'report', { ref, token, report: { status: 'blocked', reason: 'This is a review board question.' } });
+  const row = page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: note });
+  await expect(row).toContainText('blocked');
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+  const opened = await openRequest(page, note);
+  await opened.getByRole('button', { name: 'Withdraw' }).click();
+  await waitForSettled(page);
+  await expectInHistory(page, note, 'withdrawn');
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+  await page.reload();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
 });

@@ -154,7 +154,9 @@ test('proposals require authorization and verification requires a checkout that 
   expect((await client.post(review)).status).toBe(409);
   commit = laterCommit;
   expect(await (await client.post(review)).json()).toMatchObject({ error: 'The checkout does not include the tested commit.' });
+  expect(await (await client.post({ type: 'history' })).json()).toMatchObject({ included: [] });
   ancestors = [testedCommit];
+  expect(await (await client.post({ type: 'history' })).json()).toMatchObject({ included: [testedCommit] });
   expect(await (await client.post(review)).json()).toMatchObject({ status: 'verified', report: { evidence } });
   expect(await submit(client, request.submission)).toMatchObject({ status: 'verified', revision: 2 });
 });
@@ -165,7 +167,7 @@ test('rejects invalid snapshots and cross-origin requests', async () => {
   expect((await client.post({ type: 'submit', submission }, { 'sec-fetch-site': 'same-site' })).status).toBe(403);
   expect((await client.post({ type: 'submit', submission: { ...submission, changes: [] } })).status).toBe(400);
   expect((await client.post({ type: 'submit', submission: { ...submission, baseCommit: testedCommit } })).status).toBe(409);
-  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, requests: [] });
+  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, included: [], requests: [] });
 });
 
 test('a draft recorded on an earlier commit of the checkout can be submitted', async () => {
@@ -189,4 +191,17 @@ test('writes announce a change and each new claimable revision is submitted once
   await claim(client, request);
   expect(proposal.status).toBe('proposed');
   expect(events).toEqual(['submitted 1', 'changed', 'changed', 'changed', 'changed']);
+});
+
+test('a queued or blocked request can be withdrawn, and a claimed one cannot', async () => {
+  const client = await start();
+  const first = await submit(client);
+  expect(await (await client.post({ type: 'withdraw', ref: first })).json()).toMatchObject({ status: 'withdrawn' });
+  expect((await client.post({ type: 'claim', ref: first })).status).toBe(409);
+  const second = await submit(client, { ...submission, key: 'second' });
+  const { token } = await claim(client, second);
+  expect((await client.post({ type: 'withdraw', ref: second })).status).toBe(409);
+  await client.post({ type: 'report', ref: second, token, report: { status: 'blocked', reason: 'Not a variant change.' } });
+  expect(await (await client.post({ type: 'withdraw', ref: second })).json())
+    .toMatchObject({ status: 'withdrawn', report: { status: 'blocked', reason: 'Not a variant change.' } });
 });

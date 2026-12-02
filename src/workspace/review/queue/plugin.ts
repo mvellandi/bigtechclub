@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -83,10 +83,22 @@ export function reviewQueuePlugin(root: string): Plugin {
     );
   }
 
+  let headWatch: ReturnType<typeof setInterval> | undefined;
+
   return {
     name: 'local-review-queue',
     apply: 'serve',
     configureServer(server) {
+      // A merge to the checkout changes what a reviewer can verify. Tell the board without a reload.
+      let head = commit();
+      headWatch = setInterval(() => {
+        execFile('git', ['rev-parse', 'HEAD'], { cwd: root }, (error, stdout) => {
+          const next = stdout.trim();
+          if (error || next === head) return;
+          head = next;
+          server.ws.send({ type: 'custom', event: queueChangedEvent });
+        });
+      }, 2000);
       server.middlewares.use(queueService({
         store, commit, includes, submitted: notifyAgent,
         changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),
@@ -97,6 +109,7 @@ export function reviewQueuePlugin(root: string): Plugin {
       }));
     },
     closeServer() {
+      clearInterval(headWatch);
       db?.close();
       db = undefined;
     },

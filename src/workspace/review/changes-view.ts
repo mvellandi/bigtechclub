@@ -12,13 +12,18 @@ function instanceScopeText(change: Change) {
 
 const statusLabels: Record<RequestRecord['status'], string> = {
   proposed: 'proposed', queued: 'queued', claimed: 'in progress', applied: 'ready to verify',
-  stale: 'stale', blocked: 'blocked', verified: 'verified', rejected: 'rejected', superseded: 'replaced',
+  stale: 'stale', blocked: 'blocked', verified: 'verified', rejected: 'rejected', withdrawn: 'withdrawn', superseded: 'replaced',
 };
 
-function requestView(h: Html.H<Message>, model: Board, openedCommit: string | null, request: RequestRecord, prefix: string) {
+function requestView(h: Html.H<Message>, model: Board, request: RequestRecord, prefix: string) {
   const ref = { id: request.id, revision: request.revision };
   const { report, submission } = request;
-  const canVerify = report?.status === 'applied' && openedCommit !== null && model.queue?.commit === openedCommit;
+  const tested = report?.status === 'applied' ? report.evidence.commit : null;
+  const included = tested !== null && Boolean(model.queue?.included.includes(tested));
+  const current = model.viewedCommit !== null && model.queue?.commit === model.viewedCommit;
+  const canVerify = included && current;
+  const editable = ['stale', 'blocked', 'rejected'].includes(request.status);
+  const withdrawable = ['proposed', 'queued', 'stale', 'blocked'].includes(request.status);
   const showingDraftStyles = model.showChanges &&
     unsubmitted(model.changes, model.queue).some(change => change.variant === submission.variant && change.style);
   return h.details.key(request.id + ':' + request.revision).class('request').children(
@@ -35,8 +40,17 @@ function requestView(h: Html.H<Message>, model: Board, openedCommit: string | nu
     request.status === 'proposed' && Button(h, {
       props: { disabled: model.queueBusy }, onPress: Message.AuthorizeProposal({ request }),
     }).children('Authorize proposal'),
+    (editable || withdrawable) && h.div.class('actions').children(
+      editable && Button(h, {
+        props: { disabled: model.queueBusy }, onPress: Message.EditRequest({ request }),
+      }).children('Edit and resubmit'),
+      withdrawable && Button(h, {
+        props: { disabled: model.queueBusy }, onPress: Message.WithdrawRequest({ ref }),
+      }).children('Withdraw'),
+    ),
     request.status === 'applied' && [
-      !canVerify && h.p.class('hint').children('Reload the board to verify on the current version.'),
+      !included && h.p.class('hint').children('The tested commit is not in this checkout yet.'),
+      included && !current && h.p.class('hint').children('Reload the board to verify on the current version.'),
       canVerify && showingDraftStyles && h.p.class('hint').children('Turn off preview edits to verify this result.'),
       h.div.class('actions').children(
         Button(h, {
@@ -51,11 +65,11 @@ function requestView(h: Html.H<Message>, model: Board, openedCommit: string | nu
   );
 }
 
-function requestsView(h: Html.H<Message>, model: Board, openedCommit: string | null) {
+function requestsView(h: Html.H<Message>, model: Board) {
   const groups = appFor(model.app).groups;
   const requests = model.queue?.requests.filter(request => request.submission.app === model.app) ?? [];
   const open = requests.filter(request => !closedStatuses.includes(request.status));
-  const closed = requests.filter(request => request.status === 'verified' || request.status === 'rejected');
+  const closed = requests.filter(request => ['verified', 'rejected', 'withdrawn'].includes(request.status));
   return [
     h.section.class('queue-history').attr('aria-labelledby', 'requests-title').children(
       h.h2.id('requests-title').children('Requests'),
@@ -65,21 +79,21 @@ function requestsView(h: Html.H<Message>, model: Board, openedCommit: string | n
         const entries = open.filter(request => request.submission.variant === group.id);
         return entries.length > 0 && h.section.key(group.id).attr('aria-label', group.name + ' requests').children(
           h.h3(group.name),
-          entries.map(request => requestView(h, model, openedCommit, request, '')),
+          entries.map(request => requestView(h, model, request, '')),
         );
       }),
     ),
     closed.length > 0 && h.section.class('queue-history').attr('aria-label', 'Request history').children(
       h.details.children(
         h.summary('History ', h.span.class('status').children('· ' + closed.length)),
-        closed.map(request => requestView(h, model, openedCommit, request,
+        closed.map(request => requestView(h, model, request,
           (groups.find(group => group.id === request.submission.variant)?.name ?? request.submission.variant) + ' · ')),
       ),
     ),
   ];
 }
 
-export function changesView(h: Html.H<Message>, model: Board, openedCommit: string | null) {
+export function changesView(h: Html.H<Message>, model: Board) {
   const entries = unsubmitted(model.changes, model.queue).filter(change => change.app === model.app);
   const groups = appFor(model.app).groups.filter(group => entries.some(change => change.variant === group.id));
   return [h.section.class('changes').attr('aria-labelledby', 'changes-title').children(
@@ -122,5 +136,5 @@ export function changesView(h: Html.H<Message>, model: Board, openedCommit: stri
       );
     }),
     h.p.class('hint').attr('role', 'status').children(model.status),
-  ), ...requestsView(h, model, openedCommit)];
+  ), ...requestsView(h, model)];
 }

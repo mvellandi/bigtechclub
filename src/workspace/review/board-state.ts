@@ -63,6 +63,8 @@ export const Board = Schema.Struct({
   queue: Schema.NullOr(QueueView),
   queueBusy: Schema.Boolean,
   queueStatus: Schema.String,
+  /** The checkout commit that the previews show. It follows the queue's commit after a merge. */
+  viewedCommit: Schema.NullOr(Schema.String),
   columnWidth: Schema.Finite,
   request: Schema.NullOr(SelectionRequest),
   requestToken: Schema.Int,

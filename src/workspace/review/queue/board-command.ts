@@ -14,6 +14,7 @@ const Action = Schema.Union([
     sets: Schema.Array(Schema.Struct({ changes: Schema.Array(Draft), existing: Schema.NullOr(RequestRecord) })),
   }),
   Schema.Struct({ type: Schema.Literal('authorize'), request: RequestRecord }),
+  Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
   Schema.Struct({ type: Schema.Literal('verify'), ref: Reference, commit: Commit }),
   Schema.Struct({ type: Schema.Literal('reject'), ref: Reference }),
 ]);
@@ -45,7 +46,7 @@ export function currentRequest(requests: readonly RequestRecord[], changes: read
 }
 
 /** Statuses after which a request no longer needs the reviewer or the agent. */
-export const closedStatuses: readonly RequestRecord['status'][] = ['verified', 'rejected', 'superseded'];
+export const closedStatuses: readonly RequestRecord['status'][] = ['verified', 'rejected', 'withdrawn', 'superseded'];
 
 function holds(request: RequestRecord, change: Change) {
   return request.submission.app === change.app && request.submission.variant === change.variant &&
@@ -53,17 +54,18 @@ function holds(request: RequestRecord, change: Change) {
 }
 
 /**
- * Drafts that are not in a submitted request. A draft returns when the reviewer edits it,
- * or when its request is stale, blocked, rejected, or replaced.
+ * Drafts that are not in a request. A submitted draft stays with its request until the reviewer
+ * edits it, or chooses Edit and resubmit on the request.
  */
 export function unsubmitted(changes: readonly Change[], queue: QueueView | null) {
-  const held = queue?.requests.filter(request => ['proposed', 'queued', 'claimed', 'applied', 'verified'].includes(request.status)) ?? [];
+  const held = queue?.requests.filter(request => request.status !== 'superseded') ?? [];
   return changes.filter(change => !held.some(request => holds(request, change)));
 }
 
-export function retireVerified(changes: readonly Change[], view: QueueView) {
-  const verified = view.requests.filter(request => request.status === 'verified');
-  return changes.filter(change => !verified.some(request => holds(request, change)));
+/** Removes the stored drafts of verified, rejected, and withdrawn requests. Their snapshots stay in the queue. */
+export function retireClosed(changes: readonly Change[], view: QueueView) {
+  const closed = view.requests.filter(request => ['verified', 'rejected', 'withdrawn'].includes(request.status));
+  return changes.filter(change => !closed.some(request => holds(request, change)));
 }
 
 async function withRetryKey(input: Omit<Submission, 'key'>): Promise<Submission> {
@@ -103,6 +105,9 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
         const submission = await withRetryKey({ ...input, authorization: 'reviewer', replaces: { id, revision } });
         await post({ type: 'submit', submission });
         status = 'Request authorized.';
+      } else if (action.type === 'withdraw') {
+        await post({ type: 'withdraw', ref: action.ref });
+        status = 'Request withdrawn. It is in History.';
       } else if (action.type === 'verify') {
         await post({ type: 'review', ref: action.ref, review: { status: 'verified', commit: action.commit } });
         status = 'Request verified.';
@@ -115,7 +120,7 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
       }
       const queue = decode(QueueView, await post({ type: 'history' }));
       const saved = loadChanges();
-      const remaining = retireVerified(saved, queue);
+      const remaining = retireClosed(saved, queue);
       if (remaining.length !== saved.length) saveChanges(remaining);
       return Message.QueueUpdated({ queue, status, place });
     }).pipe(Effect.catch(cause => Effect.succeed(Message.QueueFailed({
@@ -124,3 +129,11 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
     }))));
   });
 }
+
+/** Copies a request's changes back into the drafts, so that the reviewer can edit and submit them again. */
+export const reopenRequest = Command.make('ReopenReviewRequest', { args: { request: RequestRecord } }, ({ request }) =>
+  Effect.sync(() => {
+    const updatedAt = new Date().toISOString();
+    return Message.RequestReopened({ changes: request.submission.changes.map(change => ({ ...change, updatedAt })) });
+  }),
+);

@@ -63,8 +63,12 @@ export function queueService({
   async function apply(operation: Operation) {
     const queue = store();
     switch (operation.type) {
-      case 'history':
-        return { commit: commit(), requests: queue.list() };
+      case 'history': {
+        const requests = queue.list();
+        const tested = new Set(requests.flatMap(request => request.status === 'applied' && request.report?.status === 'applied'
+          ? [request.report.evidence.commit] : []));
+        return { commit: commit(), included: [...tested].filter(includes), requests };
+      }
       case 'list':
         return queue.list().filter(request => request.status === 'queued');
       case 'submit': {
@@ -83,6 +87,8 @@ export function queueService({
       }
       case 'claim':
         return queue.claim(operation.ref);
+      case 'withdraw':
+        return queue.withdraw(operation.ref);
       case 'report': {
         const validatePreview = operation.report.status === 'applied' ? await loadPreviewValidator() : null;
         return queue.report(operation.ref, operation.token, operation.report, (report, submission) => {

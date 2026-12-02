@@ -131,6 +131,16 @@ export function openQueue(path: string, clock = Date.now, leaseMs = 30 * 60_000)
         return record(latest(ref.id)!);
       });
     },
+    withdraw(ref: typeof Reference.Type) {
+      return transaction(now => {
+        const row = requireCurrent(ref);
+        if (!['proposed', 'queued', 'stale', 'blocked'].includes(row.status)) {
+          throw new QueueError('Only a request that no agent is working on can be withdrawn.', 409);
+        }
+        write(row, 'withdrawn', now, { report: row.report, reason: row.reason });
+        return record(latest(ref.id)!);
+      });
+    },
     review(
       ref: typeof Reference.Type,
       review: { status: 'verified'; commit: string } | { status: 'rejected'; reason: string },
