@@ -7,7 +7,8 @@ import { closedStatuses, unsubmitted } from './queue/board-command';
 import type { RequestRecord } from './queue/protocol';
 
 function instanceScopeText(change: Change) {
-  return change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '';
+  return (change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '')
+    + (change.scope.interaction === 'hover' ? ' · hover' : '');
 }
 
 const statusLabels: Record<RequestRecord['status'], string> = {

@@ -14,7 +14,7 @@ export const apps = experiences
   .map(app => ({ name: app.name, groups: app.previews.filter((group): group is FrameGroup => Boolean(group.id && group.entry)) }))
   .filter(app => app.groups.length);
 
-export const defaultScope = { instances: 'one', media: '' } as const;
+export const defaultScope: Scope = { instances: 'one', media: '', interaction: 'base' };
 export const initialGroupIds = (app: typeof apps[number]) => app.groups.slice(0, 2).map(group => group.id);
 export const appFor = (name: string | null) => apps.find(app => app.name === name) ?? apps[0];
 export function readBoard(url: URL) {
@@ -114,7 +114,13 @@ export function findChange(model: Board, target: Selected, scope: Scope, propert
   const selector = selectorFor(target.identity, scope.instances);
   return model.changes.find(change => change.app === model.app && change.variant === target.variant
     && change.element.selector === selector && change.scope.media === scope.media
+    && change.scope.interaction === scope.interaction
     && (property ? change.style?.property === property : !change.style));
+}
+
+/** The selection's source values and mixed properties in the scope's interaction state. */
+export function valuesFor(selected: Selected, scope: Scope) {
+  return scope.interaction === 'hover' && selected.hover ? selected.hover : selected;
 }
 
 export function select(model: Board, variant: string, selection: typeof Selection.Type, scope?: Scope): Board {
@@ -123,7 +129,9 @@ export function select(model: Board, variant: string, selection: typeof Selectio
     && change.element.anchor === identity.anchor && change.element.path === identity.path
     && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)).at(-1);
   const selected = { ...selection, variant };
-  const nextScope = scope ?? previous?.scope ?? defaultScope;
+  const chosen = scope ?? previous?.scope ?? defaultScope;
+  // An element without an authored :hover rule has only its base state.
+  const nextScope = selection.hover ? chosen : { ...chosen, interaction: 'base' as const };
   return {
     ...model, selected, scope: nextScope, picking: false, status: '', request: null,
     note: findChange(model, selected, nextScope, null)?.note ?? '',

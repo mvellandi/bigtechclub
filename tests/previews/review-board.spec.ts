@@ -570,7 +570,7 @@ test('both Field Quest trail links can be selected and submitted as one scope', 
   expect(request?.submission.changes).toEqual([expect.objectContaining({
     variant: 'field-quest',
     note,
-    scope: { instances: 'all', media: '' },
+    scope: { instances: 'all', media: '', interaction: 'base' },
     element: expect.objectContaining({ selector: '[data-review-id="trail-link"]' }),
   })]);
 
@@ -629,4 +629,94 @@ test('a blocked request can be withdrawn to History without returning to Changes
   await page.reload();
   await waitForSettled(page);
   await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+});
+
+test('Base and Hover drafts of one property stay separate, go into one request, and reopen in their state', async ({ page, baseURL }) => {
+  const layered = board + '&inspector=layered&layer=6';
+  await page.goto(layered);
+  const atlas = frame(page, 'Pocket Atlas');
+  const button = atlas.getByRole('link', { name: 'Explore the landscape' });
+  const background = () => button.evaluate(node => getComputedStyle(node).backgroundColor);
+  const realHover = () => button.evaluate(node => node.matches(':hover'));
+  // Turn off transitions in the preview, so each value is final when the test reads it.
+  await atlas.locator('body').evaluate(body => {
+    const still = body.ownerDocument.createElement('style');
+    still.textContent = '*, *::before, *::after { transition: none !important; }';
+    body.ownerDocument.head.append(still);
+  });
+  await button.hover();
+  const hovered = await background();
+  expect(hovered).not.toBe('rgba(0, 0, 0, 0)');
+  await page.mouse.move(0, 0);
+  await expect.poll(background).toBe('rgba(0, 0, 0, 0)');
+
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await button.click({ force: true });
+  await waitForSettled(page);
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const states = inspector.getByRole('group', { name: 'State' });
+  const fill = inspector.getByRole('region', { name: 'Fill' });
+  await expect(states.getByRole('button', { name: 'Base' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(fill.getByRole('button', { name: 'Add fill' })).toBeVisible();
+
+  // The forced Hover shows the same fill as a real pointer hover.
+  await states.getByRole('button', { name: 'Hover' }).click();
+  await waitForSettled(page);
+  expect(await realHover()).toBe(false);
+  expect(await background()).toBe(hovered);
+  await fill.getByLabel('Fill color').fill('#ff0000');
+  await waitForSettled(page);
+  await expect.poll(background).toBe('rgb(255, 0, 0)');
+
+  await states.getByRole('button', { name: 'Base' }).click();
+  await waitForSettled(page);
+  await expect.poll(background).toBe('rgba(0, 0, 0, 0)');
+  await fill.getByRole('button', { name: 'Add fill' }).click();
+  await waitForSettled(page);
+  await expect.poll(background).toBe('rgb(255, 255, 255)');
+
+  const drafts = page.getByRole('region', { name: 'Pocket Atlas changes' });
+  await expect(drafts.locator('li')).toHaveCount(2);
+  await expect(drafts.locator('li').filter({ hasText: 'hover' })).toContainText('#ff0000');
+  await button.hover();
+  await expect.poll(background).toBe('rgb(255, 0, 0)');
+  await page.mouse.move(0, 0);
+  await expect.poll(background).toBe('rgb(255, 255, 255)');
+
+  await drafts.locator('summary').click();
+  await drafts.getByRole('button', { name: 'Submit change set' }).click();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText('queued');
+  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.variant === 'pocket-atlas')!;
+  const recorded = Object.fromEntries(request.submission.changes.map(change => [change.scope.interaction, change.style]));
+  expect(recorded).toEqual({
+    base: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after: '#ffffff' },
+    hover: { property: 'background-color', before: hovered, after: '#ff0000' },
+  });
+  const ref = { id: request.id, revision: request.revision };
+  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
+  queueCli(baseURL!, 'report', { ref, token, report: { status: 'blocked', reason: 'Reopen test.' } });
+
+  // A new board session has no local drafts. Edit and resubmit brings both changes back with their states.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await waitForSettled(page);
+  await expect(drafts).toBeHidden();
+  const blocked = page.getByRole('region', { name: 'Pocket Atlas requests' }).locator('details.request').filter({ hasText: 'blocked' });
+  await blocked.locator('summary').click();
+  await blocked.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await waitForSettled(page);
+  await expect(drafts.locator('li')).toHaveCount(2);
+  if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
+  await drafts.locator('li').filter({ hasText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
+  await waitForSettled(page);
+  await expect(states.getByRole('button', { name: 'Hover' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(fill.getByLabel('Fill color')).toHaveValue('#ff0000');
+  await expect.poll(background).toBe('rgb(255, 0, 0)');
+  await drafts.locator('li').filter({ hasNotText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
+  await waitForSettled(page);
+  await expect(states.getByRole('button', { name: 'Base' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(fill.getByLabel('Fill color')).toHaveValue('#ffffff');
+  await expect.poll(background).toBe('rgb(255, 255, 255)');
+  queueCli(baseURL!, 'withdraw', { ref });
 });

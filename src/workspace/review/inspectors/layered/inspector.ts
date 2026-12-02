@@ -5,13 +5,13 @@ import { Html } from 'effect/ui/html';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ALargeSmall, ArrowDown, ArrowRight, ArrowUpDown,
   BetweenHorizontalStart, BetweenVerticalStart, Bold, Boxes, Droplet, FoldHorizontal, FoldVertical, LayoutGrid,
-  LetterText, Monitor, MoveHorizontal, PanelLeftRightDashed, PanelTopBottomDashed, Ruler, Smartphone, Square,
+  LetterText, Monitor, MousePointer2, MousePointer2Off, MoveHorizontal, PanelLeftRightDashed, PanelTopBottomDashed, Ruler, Smartphone, Square,
   SquareDashed, SquareMousePointer, SquareRoundCorner, Tablet, UnfoldHorizontal, UnfoldVertical, WrapText, AlignHorizontalSpaceBetween,
 } from 'lucide';
 import { icon } from '../../../../ui/icon';
 import type { Board } from '../../board-state';
 import { Message } from '../../board-message';
-import { mediaOptions } from '../../change-set';
+import { interactionOptions, mediaOptions } from '../../change-set';
 import { selectorFor } from '../../selection';
 import {
   alignmentMatrix, colorInput, iconChoices, set, iconToggle, numberInput, optionalSection, read, resetAction, tip,
@@ -56,6 +56,13 @@ function targetLayer(c: Ctx, variantName: string) {
         id: 'widths', label: 'Widths', value: scope.media,
         choices: mediaOptions.map((option, index) => ({ value: option.value, label: option.label, icon: widthIcons[index] })),
         choose: value => Message.ScopeChanged({ scope: { ...scope, media: value } }),
+      }),
+      selected.hover && iconChoices(c, {
+        id: 'interaction', label: 'State', value: scope.interaction,
+        choices: interactionOptions.map(option => ({
+          value: option.value, label: option.label, icon: option.value === 'hover' ? MousePointer2 : MousePointer2Off,
+        })),
+        choose: value => Message.ScopeChanged({ scope: { ...scope, interaction: value === 'hover' ? 'hover' : 'base' } }),
       }),
     ),
   );
@@ -132,7 +139,7 @@ function sizeLayer(c: Ctx) {
   const axisRow = (axis: 'width' | 'height') => {
     const value = read(c, axis);
     const mode = sizeModeOf(value.value, grow.value, axis, selected.parent);
-    const current = pixels(selected.before[axis]) ?? 0;
+    const current = pixels(value.before) ?? 0;
     const horizontal = axis === 'width';
     return h.div.class('row').children(
       numberInput(c, {

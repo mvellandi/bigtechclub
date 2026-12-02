@@ -1,9 +1,9 @@
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Schema } from 'effect';
-import { findChange, type Board, type Selected } from './board-state';
+import { findChange, valuesFor, type Board, type Selected } from './board-state';
 import { Message } from './board-message';
-import { mediaOptions } from './change-set';
+import { interactionOptions, mediaOptions } from './change-set';
 import { propertyGroups } from './properties';
 import { selectorFor } from './selection';
 
@@ -95,14 +95,17 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
       h.label('Widths', h.select.value(scope.media).on('change', ({ value }) =>
         Message.ScopeChanged({ scope: { ...scope, media: value } }),
       ).children(mediaOptions.map(option => h.option.attr('value', option.value).children(option.label)))),
+      selected.hover && h.label('State', h.select.value(scope.interaction).on('change', ({ value }) =>
+        Message.ScopeChanged({ scope: { ...scope, interaction: value === 'hover' ? 'hover' : 'base' } }),
+      ).children(interactionOptions.map(option => h.option.attr('value', option.value).children(option.label)))),
     ),
     propertyGroups.map(group => h.details.attr('open', '').children(
       h.summary(group.name),
       group.properties.map(property => {
         const change = findChange(model, selected, scope, property.name);
-        const before = selected.before[property.name];
+        const before = valuesFor(selected, scope).before[property.name];
         return PropertyRow(h, {
-          key: `${selectorFor(identity, scope.instances)}|${scope.media}|${property.name}`,
+          key: `${selectorFor(identity, scope.instances)}|${scope.media}|${scope.interaction}|${property.name}`,
           props: { property: property.name, label: property.label, options: property.options ?? [],
             before, value: change?.style?.after ?? before, changed: Boolean(change) },
           onEmit: { Committed: ({ value }) => Message.PropertyChanged({ property: property.name, value }) },

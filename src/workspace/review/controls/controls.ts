@@ -6,7 +6,7 @@ import { Html } from 'effect/ui/html';
 import { NumberField, ToggleGroup, Tooltip } from 'effect/ui/kit';
 import { Minus, Plus, RotateCcw, type IconNode } from 'lucide';
 import { icon } from '../../../ui/icon';
-import { findChange, type Board, type Selected } from '../board-state';
+import { findChange, valuesFor, type Board, type Selected } from '../board-state';
 import { Message } from '../board-message';
 import { positions, type Position, type Style } from './css';
 
@@ -18,12 +18,13 @@ type TipParts = Parameters<Parameters<typeof Tooltip<Message>>[1]['view']>[0];
 /** The current value of a property: the recorded change or the computed value, and whether it is mixed. */
 export function read({ model, selected }: Ctx, property: string) {
   const change = findChange(model, selected, model.scope, property);
-  const before = selected.before[property] ?? '';
+  const values = valuesFor(selected, model.scope);
+  const before = values.before[property] ?? '';
   return {
     before,
     value: change?.style?.after ?? before,
     changed: Boolean(change),
-    mixed: !change && model.scope.instances === 'all' && selected.mixed.includes(property),
+    mixed: !change && model.scope.instances === 'all' && values.mixed.includes(property),
   };
 }
 

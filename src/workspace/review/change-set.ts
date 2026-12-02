@@ -1,6 +1,6 @@
 // A change set collects review changes for one variant. A coding agent applies the exported set to source.
 // The handoff record shape was adapted from the Directory Studio trial (BuilderIO agent-native visual-edit handoff, MIT).
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 
 const NullableString = Schema.NullOr(Schema.String);
 
@@ -12,9 +12,17 @@ export const Identity = Schema.Struct({
   label: Schema.String,
 });
 
+/** The interaction state that a change styles. `base` is the state with no interaction forced. */
+export const Interaction = Schema.Literals(['base', 'hover']);
+export type Interaction = typeof Interaction.Type;
+/** The attribute that the board sets to preview Hover. Each authored `:hover` rule gets a twin with this attribute. */
+export const forceHover = 'data-review-force-hover';
+
 export const Scope = Schema.Struct({
   instances: Schema.Literals(['one', 'all']),
   media: Schema.String,
+  /** Changes recorded before interaction states existed have no value. They style the base state. */
+  interaction: Interaction.pipe(Schema.withDecodingDefaultKey(Effect.succeed('base' as const))),
 });
 export type Scope = typeof Scope.Type;
 
@@ -76,10 +84,15 @@ export const mediaOptions = [
 
 export const mediaLabel = (media: string) => mediaOptions.find(option => option.value === media)?.label ?? media;
 
-export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style'>) =>
-  [change.app, change.variant, change.element.selector, change.scope.media, change.style?.property ?? 'note'].join('|');
+export const interactionOptions = [
+  { label: 'Base', value: 'base' },
+  { label: 'Hover', value: 'hover' },
+] as const;
 
-/** Replaces the change with the same element, scope, and property, or appends a new change. */
+export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style'>) =>
+  [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, change.style?.property ?? 'note'].join('|');
+
+/** Replaces the change with the same element, scope (including the interaction state), and property, or appends a new change. */
 export function upsertChange(changes: readonly Change[], change: Change) {
   const key = changeKey(change);
   const index = changes.findIndex(entry => changeKey(entry) === key);
@@ -91,7 +104,9 @@ export function changesCss(changes: readonly Change[]) {
   return changes
     .filter(change => change.style)
     .map(change => {
-      const rule = `${change.element.selector} { ${change.style!.property}: ${change.style!.after} !important; }`;
+      const { selector } = change.element;
+      const target = change.scope.interaction === 'hover' ? `${selector}:hover, ${selector}[${forceHover}]` : selector;
+      const rule = `${target} { ${change.style!.property}: ${change.style!.after} !important; }`;
       return change.scope.media ? `@media ${change.scope.media} { ${rule} }` : rule;
     })
     .join('\n');
@@ -113,6 +128,7 @@ export function createChangeSet(changes: readonly Change[]) {
       'element.state records the owning component instance when the reviewer selected the element: its encoded Model and props, and its message log entries in Wire format. Replay them with Story.fromLog(Component, element.state.entries, { path: element.state.path }) from effect/ui/testing to reach that state, and use it in a Story or Scene test for the change.',
       'While the same review session is open, the Effect UI DevTools MCP server can show that state: call show_entry with element.state.session and element.state.seq, then resume.',
       'Respect the scope. "instances: one" changes only the element with that review key. "instances: all" changes every element of that review ID in this variant. "media" limits the change to those widths.',
+      'scope.interaction gives the state that the change styles. "base" is the element with no interaction. "hover" is the element while the pointer is over it: change the :hover rule that applies to the element, and keep its base value. "before" is the computed value in that state.',
       'Pages and components can be shared by several variants. Change only this variant: prefer the variant\'s own files and stylesheet. If a shared file must change, keep other variants unchanged.',
       'Do not use data-review-id, data-review-key, or data-route-id attributes in style or behavior selectors.',
       'Group related changes into one coherent edit when they express one design intent, for example several spacing values on one element.',

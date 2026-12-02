@@ -6,7 +6,7 @@ import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
   Board, Width, activeGroups, appFor, apps, clearSelection, defaultScope, findChange, focusFor, frameUrl,
-  initialGroupIds, locationFields, navigate, readBoard, routeFocus, select,
+  initialGroupIds, locationFields, navigate, readBoard, routeFocus, select, valuesFor,
 } from './board-state';
 import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, upsertChange } from './change-set';
 import { changesView } from './changes-view';
@@ -232,15 +232,16 @@ const ReviewBoard = Html.component({
     }),
     PropertyChanged: ($, { property, value }) => {
       if (!$.model.selected) return $.model;
-      const before = $.model.selected.before[property];
+      const before = valuesFor($.model.selected, $.model.scope).before[property];
       const change = newChange($.model, $.model.selected, { style: { property, before, after: value.trim() }, note: null });
       return $.run(recordChange.make({ change }));
     },
     StylesChanged: ($, { styles }) => {
       const selected = $.model.selected;
       if (!selected || !styles.length) return $.model;
+      const { before } = valuesFor(selected, $.model.scope);
       const [first, ...rest] = styles.map(({ property, value }) => recordChange.make({
-        change: newChange($.model, selected, { style: { property, before: selected.before[property], after: value.trim() }, note: null }),
+        change: newChange($.model, selected, { style: { property, before: before[property], after: value.trim() }, note: null }),
       }));
       return $.run(first, ...rest);
     },
@@ -398,6 +399,8 @@ const ReviewBoard = Html.component({
                       css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
                       picking: picking && focused,
                       selected: selected?.variant === group.id ? selectorFor(selected.identity, model.scope.instances) : null,
+                      hovered: selected?.variant === group.id && model.scope.interaction === 'hover'
+                        ? selectorFor(selected.identity, model.scope.instances) : null,
                       request: request?.variant === group.id ? request : null,
                     },
                   },
