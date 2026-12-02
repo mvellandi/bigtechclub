@@ -27,7 +27,7 @@ export const HomePage = Html.component({
       h.section.class('hero').attr('data-review-id', 'home-hero').children(
         h.div.class('hero-copy').children(
           h.p.class('eyebrow').children('An open field guide to AI engineering'),
-          h.h1('Find your way.'),
+          h.h1('Find your way'),
           h.p.class('intro').children('Read a free book about making useful AI systems. Meet people who share your questions. Learn in the open, one well-marked trail at a time.'),
           h.div.class('actions').children(
             buttonLink(h, '/book', 'primary', 'lg').children(icon(h, BookOpen), 'Read the book'),
