@@ -8,6 +8,7 @@ import { TestClock } from 'effect/testing';
 import { ClubWeb } from '../../src/club-web/app';
 import { clubRoute as routes } from '../../src/club-web/route-definitions';
 import { clubFixtureLayer, clubQueries } from '../../src/data/club-fixtures';
+import { defaultCopy } from '../../src/pages/copy';
 
 // Runs the directory filter journey on the Effect UI test host: no browser, real Commands and Queries,
 // fixture data, and an in-memory router. The browser journey in tests/previews/interactions.spec.ts
@@ -35,6 +36,7 @@ const ClubTest = (url: string) => Layer.mergeAll(
 const props = Router.props(routes).pipe(Effect.map(({ route }) => ({
   route,
   design: 'pocket-atlas' as const,
+  copy: defaultCopy,
   documentUrl: 'http://localhost/club-web/',
   theme: 'light' as const,
 })));

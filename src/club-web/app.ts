@@ -4,7 +4,7 @@ import { Schema } from 'effect';
 import { buttonClass, buttonLink, emptyState, loadingGrid } from '../ui/page';
 import { clubRoute as routes } from './route-definitions';
 import { siteFooter, SiteHeader } from './site-chrome';
-import { liveArchiveTitle } from './variants/field-quest/copy';
+import { CopySchema } from '../pages/copy';
 
 const Book = Component.lazy('BookPage', () => import('../pages/book').then(module => module.BookPage));
 const Directory = Component.lazy('DirectoryPage', () => import('../pages/members').then(module => module.DirectoryPage));
@@ -31,6 +31,8 @@ export const ClubWeb = Html.component({
   props: Schema.Struct({
     route: routes,
     design: Schema.Literals(['pocket-atlas', 'field-quest']),
+    /** The shared pages' text with the variant's replacements. */
+    copy: CopySchema,
     documentUrl: Schema.String,
     theme: Schema.Literals(['light', 'dark', 'system']),
   }),
@@ -47,7 +49,7 @@ export const ClubWeb = Html.component({
   subscriptions: ({ model }) => [Router.subscription(routes, model, route => Message.Navigated({ route }))],
   head: ({ model }) => model._tag === 'notFound' ? [Head.title('Page unavailable · Big Tech Club')] : [],
   view: (h, route) => {
-    const { design, documentUrl, theme } = h.props;
+    const { design, copy, documentUrl, theme } = h.props;
     const path = routes.printPath(route).replace(/^#/, '');
     const fallback = (result: { _tag: string }) => result._tag === 'Failure'
       ? h.p.attr('role', 'alert').children('The page could not be loaded. Reload this page to try again.')
@@ -61,7 +63,7 @@ export const ClubWeb = Html.component({
         case 'printEdition': return Book(h, { key: path, props: { route }, fallback });
         case 'members': return Directory(h, { props: { route }, fallback });
         case 'member': return Member(h, { key: path, props: { route }, fallback });
-        case 'live': return Live(h, { props: design === 'field-quest' ? { archiveTitle: liveArchiveTitle } : {}, fallback });
+        case 'live': return Live(h, { props: { copy }, fallback });
         case 'contribute': return Contribute(h, { props: { format: route.search.format ?? 'segment' }, fallback });
         case 'mission': return Mission(h, { fallback });
         case 'notFound': return emptyState(h, 'not-found', 'This trail does not exist', 'Open the book or browse the member directory to continue.', [

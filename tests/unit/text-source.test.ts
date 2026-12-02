@@ -37,3 +37,19 @@ test('Save refuses a shared file for one variant, a duplicate, and a missing lit
   expect(save('Field notes', 'all')).toThrow(/belongs to one variant/);
   expect(saveText(root, { variant: 'field-quest', variants: 'this', before: 'Field notes', after: 'Notes' })).toBe('src/club-web/variants/field-quest/home.ts');
 });
+
+test('Save for one variant adds a shared copy key to the variant copy.ts', () => {
+  const overrides = "import type { CopyOverrides } from '../../../pages/copy';\n\nexport const copy: CopyOverrides = {\n};\n";
+  const root = checkout({
+    'src/pages/copy.ts': "export const defaultCopy = {\n  liveArchiveTitle: 'Session archive',\n};\n",
+    'src/club-web/variants/field-quest/copy.ts': overrides,
+  });
+  expect(saveText(root, { variant: 'field-quest', variants: 'this', before: 'Session archive', after: 'Session Archive' }))
+    .toBe('src/club-web/variants/field-quest/copy.ts');
+  expect(readFileSync(join(root, 'src/club-web/variants/field-quest/copy.ts'), 'utf8')).toContain("  liveArchiveTitle: 'Session Archive',\n};");
+  expect(readFileSync(join(root, 'src/pages/copy.ts'), 'utf8')).toContain("'Session archive'");
+  // The variant's own text is then a literal in its directory, so a later Save edits it there.
+  expect(saveText(root, { variant: 'field-quest', variants: 'this', before: 'Session Archive', after: 'Archive' }))
+    .toBe('src/club-web/variants/field-quest/copy.ts');
+  expect(() => saveText(root, { variant: 'pocket-atlas', variants: 'this', before: 'Session archive', after: 'X' })).toThrow(/has no copy.ts/);
+});

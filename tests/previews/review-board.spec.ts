@@ -4,13 +4,15 @@ import { Story } from 'effect/ui/testing';
 import { type FrameLocator, type Page } from '@playwright/test';
 import type { Operation, QueueView, RequestRecord } from '../../src/workspace/review/queue/protocol';
 import { MemberCard } from '../../src/ui/content';
-import { programActions } from '../../src/club-web/state-actions';
-import { programTabs, programTabsLabel } from '../../src/pages/program-tabs';
+import { programActions as actionsFor } from '../../src/club-web/state-actions';
+import { defaultCopy, programTabs } from '../../src/pages/copy';
 import { expect, test, waitForSettled } from '../support/browser';
 
 const board = '/review/?variants=pocket-atlas,field-quest&width=390';
 // Board tests read page text from its source definitions or from the page, so a reviewer's text edit does not break them.
-const tabName = (value: string) => programTabs.find(tab => tab.value === value)!.label;
+// Pocket Atlas uses the default text.
+const programActions = actionsFor(defaultCopy);
+const tabName = (value: string) => defaultCopy[programTabs.find(tab => tab.value === value)!.label];
 
 function frame(page: Page, variant: string, width = 390) {
   return page.frameLocator(`iframe[title="${variant} at ${width} px"]`);
@@ -728,7 +730,7 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
 test('an element in the Archive tab records its declared state, reopens it, and reports a missing tab', async ({ page, baseURL }) => {
   await page.goto(board + '&path=/live&inspector=layered&layer=6');
   const atlas = frame(page, 'Pocket Atlas');
-  const tabs = atlas.getByRole('tablist', { name: programTabsLabel });
+  const tabs = atlas.getByRole('tablist', { name: defaultCopy.liveTabsLabel });
   const inspector = page.getByRole('region', { name: 'Inspector' });
   const shownIn = inspector.locator('.component-state');
   const archiveHeading = atlas.getByRole('tabpanel', { name: tabName('archive') }).getByRole('heading', { level: 2 }).first();

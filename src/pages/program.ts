@@ -8,7 +8,7 @@ import type { Program } from '../data/domain';
 import { icon } from '../ui/icon';
 import { backLink, buttonClass, buttonLink, errorState, loadingGrid, pageIntro } from '../ui/page';
 import { SelectField } from '../ui/select-field';
-import { programTabs, programTabsLabel } from './program-tabs';
+import { CopySchema, programTabs, type Copy } from './copy';
 
 const PlayerMessage = UiSchema.TaggedEnum({ Toggled: {} });
 const DemoPlayer = Html.component({
@@ -38,16 +38,16 @@ const LiveMessage = UiSchema.TaggedEnum({
 const retry = Command.make('RetryLiveProgram', {}, () => GetProgram.invalidate().pipe(Effect.as(Component.noop)));
 const tabDefinitions = programTabs.map(({ value }) => ({ value }));
 
-function schedule<Msg>(h: Html.H<Msg>, entries: typeof Program.Type.upcoming.program, label: string) {
+function schedule<Msg>(h: Html.H<Msg>, entries: typeof Program.Type.upcoming.program, label: string, copy: Copy) {
   return h.section.class('section rule').children(
-    h.p.class('eyebrow').children(label), h.h2('Program'),
+    h.p.class('eyebrow').children(label), h.h2(copy.liveScheduleTitle),
     h.ol.class('schedule').children(entries.map(entry => h.li(h.time(entry.time), h.span(entry.title)))),
   );
 }
 
 export const LivePage = Html.component({
   name: 'LivePage',
-  props: Schema.Struct({ archiveTitle: Schema.optionalKey(Schema.String) }),
+  props: Schema.Struct({ copy: CopySchema }),
   model: Schema.Struct({
     tab: Schema.String,
     recording: Schema.NullOr(Schema.String),
@@ -75,17 +75,15 @@ export const LivePage = Html.component({
     if (query._tag === 'Failure') return errorState(h, LiveMessage.Retry());
     const { live, upcoming, archive } = query.value;
     const recording = archive.find(entry => entry.slug === model.recording);
+    const { copy } = h.props;
     return h.div(
-      pageIntro(h, {
-        eyebrow: 'Big Tech Club Live', title: 'Bring a question. See the work.',
-        intro: 'Demos, practical interviews, and considered conversations about AI engineering. All sessions in this prototype are simulated.',
-      }),
+      pageIntro(h, { eyebrow: copy.liveEyebrow, title: copy.liveTitle, intro: copy.liveIntro }),
       Tabs(h, {
         props: { value: model.tab, tabs: tabDefinitions, keepMounted: true },
         onEmit: { Selected: ({ value }) => LiveMessage.Selected({ tab: value }) },
         view: (control) => control.root(h.div).children(
-          control.list(h.div.class('tabs-list').attr('aria-label', programTabsLabel)).children(
-            programTabs.map(tab => control.tab({ element: h.button.class('tabs-tab'), value: tab.value }).children(tab.label)),
+          control.list(h.div.class('tabs-list').attr('aria-label', copy.liveTabsLabel)).children(
+            programTabs.map(tab => control.tab({ element: h.button.class('tabs-tab'), value: tab.value }).children(copy[tab.label])),
           ),
           control.panel({ element: h.div.class('tabs-panel'), value: 'live' })?.children(
             h.section(
@@ -93,43 +91,43 @@ export const LivePage = Html.component({
               h.h2.class('section').children(live.title), h.p.class('intro').children(live.description),
               DemoPlayer(h, { props: { title: 'Big Tech Club Live' } }),
               h.section.class('section rule').children(
-                h.div.class('section-heading').children(h.div(h.p.class('eyebrow').children('Local demo'), h.h2('Chat')), icon(h, MessageSquare)),
+                h.div.class('section-heading').children(h.div(h.p.class('eyebrow').children(copy.liveChatEyebrow), h.h2(copy.liveChatTitle)), icon(h, MessageSquare)),
                 h.ul.class('chat').attrs({ 'aria-live': 'polite', 'aria-relevant': 'additions' }).children(
                   live.chat.map(entry => h.li(h.strong(`${entry.author}:`), ' ', entry.message)),
-                  model.posted.map(message => h.li(h.strong('You (demo):'), ' ', message)),
+                  model.posted.map(message => h.li(h.strong(copy.liveChatYou), ' ', message)),
                 ),
                 h.form.class('chat-form').on('submit', LiveMessage.PostedChat()).children(
                   h.div.class('field').children(
-                    h.label.attr('for', 'chat-message').children('Your demo message'),
+                    h.label.attr('for', 'chat-message').children(copy.liveChatLabel),
                     h.input.class('field-control').id('chat-message').attrs({
-                      name: 'message', required: '', maxlength: '240', autocomplete: 'off', placeholder: 'Add a question or observation',
+                      name: 'message', required: '', maxlength: '240', autocomplete: 'off', placeholder: copy.liveChatPlaceholder,
                     }).value(model.draft).on('input', ({ value }) => LiveMessage.EditedChat({ draft: value })),
                   ),
-                  h.button.class(buttonClass('secondary')).attr('type', 'submit').children('Post locally'),
+                  h.button.class(buttonClass('secondary')).attr('type', 'submit').children(copy.liveChatPost),
                 ),
               ),
-              schedule(h, live.program, 'Run of show'),
+              schedule(h, live.program, copy.liveRunOfShow, copy),
             ),
           ),
           control.panel({ element: h.div.class('tabs-panel'), value: 'upcoming' })?.children(
             h.section(
-              h.div.class('cluster').children(h.span.class('badge badge-default').children(icon(h, CalendarDays), ' Upcoming'), h.span.class('fine').children(upcoming.date)),
+              h.div.class('cluster').children(h.span.class('badge badge-default').children(icon(h, CalendarDays), ' ', copy.liveUpcomingBadge), h.span.class('fine').children(upcoming.date)),
               h.h2.class('section').children(upcoming.title), h.p.class('intro').children(upcoming.description),
               h.div.class('actions').children(
-                buttonLink(h, '/live/apply?format=segment').children('Pitch a segment'),
-                buttonLink(h, '/live/apply?format=short', 'outline').children('Apply for a short contribution'),
+                buttonLink(h, '/live/apply?format=segment').children(copy.livePitchSegment),
+                buttonLink(h, '/live/apply?format=short', 'outline').children(copy.liveApplyShort),
               ),
-              schedule(h, upcoming.program, 'Planned run of show'),
+              schedule(h, upcoming.program, copy.livePlannedRunOfShow, copy),
             ),
           ),
           control.panel({ element: h.div.class('tabs-panel'), value: 'archive' })?.children(
             h.section(
-              h.p.class('eyebrow').children('Past field notes'), h.h2(h.props.archiveTitle ?? 'Session archive'),
+              h.p.class('eyebrow').children(copy.liveArchiveEyebrow), h.h2(copy.liveArchiveTitle),
               recording && DemoPlayer(h, { key: recording.slug, props: { title: recording.title } }),
               h.div.class('archive-list section').children(archive.map(item => h.article.class('archive-item').children(
                 h.div(h.h3(item.title), h.p.class('fine').children(`${item.guest} · ${item.date} · ${item.duration}`)),
                 h.button.class(buttonClass('outline', 'sm')).on('click', LiveMessage.ChoseRecording({ slug: item.slug }))
-                  .children(icon(h, Play), 'Play recording'),
+                  .children(icon(h, Play), copy.livePlayRecording),
               ))),
             ),
           ),

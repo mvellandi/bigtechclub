@@ -1,8 +1,9 @@
 // The board's one allowed source edit (product/architecture-principles.md in the plans repository): replace an
 // element's text when it matches exactly one string literal in the app source, in a file that the scope owns.
 // "this" owns the files of the variant's directory. "all" owns the shared files outside every variant directory.
-import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+// A shared text in a copy file (src/pages/copy.ts) is also open to "this": Save adds the key to the variant's copy.ts.
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
 import { QueueError } from './protocol.ts';
 
 const extensions = ['.ts', '.json'];
@@ -51,15 +52,38 @@ export function saveText(root: string, edit: { variant: string; variants: 'this'
   const [match] = matches;
   const parts = relative(src, match.file).split(sep);
   const variantDirectory = parts[1] === 'variants' ? parts[2] : null;
+  if (edit.variants === 'this' && variantDirectory === null && basename(match.file) === 'copy.ts') {
+    return overrideCopy(root, match, edit);
+  }
   if (edit.variants === 'this' && variantDirectory !== edit.variant) {
     throw new QueueError(`The text is in ${where(match.file)}, which other variants share. Use Request change, or choose All variants.`, 409);
   }
   if (edit.variants === 'all' && variantDirectory !== null) {
     throw new QueueError(`The text is in ${where(match.file)}, which belongs to one variant. Choose This variant.`, 409);
   }
-  const next = match.source.replace(match.literal, () => spell(edit.after, match.quote));
-  const temporary = `${match.file}.${process.pid}.tmp`;
-  writeFileSync(temporary, next);
-  renameSync(temporary, match.file);
+  write(match.file, match.source.replace(match.literal, () => spell(edit.after, match.quote)));
   return where(match.file);
+}
+
+function write(file: string, content: string) {
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, content);
+  renameSync(temporary, file);
+}
+
+const overridesStart = 'export const copy: CopyOverrides = {\n';
+
+/** Adds the default text's key, with the new text, to the variant's copy.ts. */
+function overrideCopy(root: string, match: { file: string; source: string; literal: string }, edit: { variant: string; after: string }) {
+  const key = /(\w+):\s*$/.exec(match.source.slice(0, match.source.indexOf(match.literal)))?.[1];
+  if (!key) throw new QueueError(`The text in ${relative(root, match.file)} has no key. Use Request change.`, 409);
+  const src = join(root, 'src');
+  const file = readdirSync(src).map(app => join(src, app, 'variants', edit.variant, 'copy.ts')).find(path => existsSync(path));
+  if (!file) throw new QueueError(`The variant ${edit.variant} has no copy.ts. Use Request change.`, 409);
+  const source = readFileSync(file, 'utf8');
+  if (new RegExp(`\\b${key}:`).test(source) || !source.includes(overridesStart)) {
+    throw new QueueError(`${relative(root, file)} cannot take the key ${key}. Use Request change.`, 409);
+  }
+  write(file, source.replace(overridesStart, () => `${overridesStart}  ${key}: ${spell(edit.after, "'")},\n`));
+  return relative(root, file);
 }
