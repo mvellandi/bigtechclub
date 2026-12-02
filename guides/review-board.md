@@ -13,7 +13,7 @@ The review board compares design variants of one app on the same route and recor
 2. Navigate in any preview. Variants with the same route ID follow. A variant on standby receives no navigation, selection, or changes:
    - "has no page for this route": the variant has no route with that ID.
    - "has no record for this page": the variant has the route, but its page shows a not-found state.
-3. Choose **Select element** and click an element. The board selects the exact element under the pointer. Use the breadcrumb above the inspector to select a parent element.
+3. Choose **Select element** and click an element. The board selects the exact element under the pointer. While **Select element** is on, the page does not react to the pointer, so the inspector shows the element's normal state, not its hover, focus or pressed state. Use the breadcrumb above the inspector to select a parent element.
 4. Set the **Scope** before you edit:
    - **Variant:** the selected variant only.
    - **Elements:** inside a repeated element, such as a member card, choose this instance only or the same element in every instance.

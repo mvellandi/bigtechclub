@@ -21,7 +21,7 @@ const luca = '[data-review-key="luca-meyer"]';
 
 async function selectCard(page: Page, variant: string, card = mina) {
   await page.getByRole('button', { name: 'Select element' }).click();
-  await frame(page, variant).locator(card).click();
+  await frame(page, variant).locator(card).click({ force: true });
   const key = card.match(/"(.+)"/)![1];
   await page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: `member-card (${key})` }).click();
 }
@@ -114,7 +114,7 @@ test('a click selects the exact element, and the scope can include every instanc
   await page.goto(board + '&path=/members');
   const fieldQuest = frame(page, 'Field Quest');
   await page.getByRole('button', { name: 'Select element' }).click();
-  await fieldQuest.getByRole('link', { name: 'Mina Rao' }).click();
+  await fieldQuest.getByRole('link', { name: 'Mina Rao' }).click({ force: true });
   const path = page.getByRole('navigation', { name: 'Element path' });
   await expect(path.getByRole('button', { name: 'a', exact: true })).toHaveAttribute('aria-current', 'true');
   await expect(path.getByRole('button', { name: 'member-card (mina-rao)' })).toBeVisible();
@@ -146,7 +146,7 @@ test('changes accumulate across pages, survive a reload, and export as one chang
   await frame(page, 'Field Quest').getByRole('link', { name: 'Mina Rao' }).click();
   await expect(frame(page, 'Field Quest').getByRole('heading', { name: 'Mina Rao' })).toBeVisible();
   await page.getByRole('button', { name: 'Select element' }).click();
-  await frame(page, 'Field Quest').locator('[data-review-id="member-profile"]').click({ position: { x: 4, y: 4 } });
+  await frame(page, 'Field Quest').locator('[data-review-id="member-profile"]').click({ position: { x: 4, y: 4 }, force: true });
   await page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: 'member-profile (mina-rao)' }).click();
   await page.getByRole('textbox', { name: 'Gap', exact: true }).fill('3rem');
   await page.getByLabel('Note').fill('Move the avatar above the name at phone width.');
@@ -285,7 +285,7 @@ test('the Twitter profile variants can be compared and inspected', async ({ page
   await expect(page).toHaveURL(/scenario=empty-profile/);
 
   await page.getByRole('button', { name: 'Select element' }).click();
-  await frame(page, 'Profile').getByRole('heading', { name: 'Big Tech Club', exact: true }).click();
+  await frame(page, 'Profile').getByRole('heading', { name: 'Big Tech Club', exact: true }).click({ force: true });
   await expect(page.getByLabel('Inspector')).toContainText('This element only');
   await page.getByRole('textbox', { name: 'Color', exact: true }).fill('rgb(200, 0, 0)');
   await expect.poll(() => style(frame(page, 'Profile'), 'h1, h2', 'color')).toBe('rgb(200, 0, 0)');
@@ -305,7 +305,7 @@ test('the inspector resolves member ownership again after a preview remount', as
   const preview = (width: number) => page.locator(`iframe[title="Field Quest at ${width} px"]`);
   const select = async (width: number) => {
     await page.getByRole('button', { name: 'Select element' }).click();
-    await preview(width).contentFrame().locator(mina).click({ position: { x: 4, y: 4 } });
+    await preview(width).contentFrame().locator(mina).click({ position: { x: 4, y: 4 }, force: true });
     await expect(page.getByLabel('Inspector')).toContainText('/MemberCard[mina-rao]');
     return preview(width).evaluate((element: HTMLIFrameElement) => element.contentWindow?.workspaceBridge?.root.session);
   };
@@ -546,7 +546,7 @@ test('both Field Quest trail links can be selected and submitted as one scope', 
   await expect(trails).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Select element' }).click();
-  await members.click({ position: { x: 5, y: 5 } });
+  await members.click({ position: { x: 5, y: 5 }, force: true });
   await waitForSettled(page);
   await expect(members).toHaveAttribute('data-review-selected', '');
   await expect(book).not.toHaveAttribute('data-review-selected', '');

@@ -10,7 +10,8 @@ import type {} from '../bridge.dev';
 
 const frameStyle = `
 .dev-switcher, iframe[data-effect-ui-devtools] { display: none !important; }
-[data-review-hover] { outline: 2px dashed #e4572e !important; outline-offset: 2px; cursor: crosshair; }
+[data-review-hover] { outline: 2px dashed #e4572e !important; outline-offset: 2px; }
+#review-pick { position: fixed; inset: 0; z-index: 2147483647; cursor: crosshair; }
 [data-review-selected] { outline: 3px solid #e4572e !important; outline-offset: 2px; }
 `;
 export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
@@ -108,11 +109,6 @@ function selectionOf(element: Element): typeof Selection.Type {
   };
 }
 
-function eventElement(event: globalThis.Event) {
-  const target = event.target;
-  return target && 'closest' in target ? target as Element : null;
-}
-
 function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emit: (event: typeof FrameEvent.Type) => void) {
   let config = initial;
   let apply = () => {};
@@ -182,6 +178,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     let previousSelection: string | null | undefined;
     apply = () => {
       upsertStyle(doc, 'review-draft', config.css);
+      showLayer(config.picking && config.path !== null);
       if (!config.picking) clearMarks(doc, 'data-review-hover');
       if (previousSelection !== config.selected) {
         previousSelection = config.selected;
@@ -205,25 +202,37 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     }
     win.addEventListener('popstate', follow, { signal });
     win.addEventListener('hashchange', follow, { signal });
-    doc.addEventListener('click', event => {
-      if (!config.picking || config.path === null) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const node = eventElement(event);
-      if (node) emit(FrameEvent.Selected({ selection: selectionOf(node), requestToken: null }));
-    }, { capture: true, signal });
-    doc.addEventListener('mouseover', event => {
-      if (!config.picking || config.path === null) return;
-      const node = eventElement(event);
-      if (!node) return;
+    // While picking, a transparent layer takes the pointer. The page never sees hover, active or focus,
+    // so the inspector reads the element's normal state. elementFromPoint finds the element under the layer.
+    const layer = doc.createElement('div');
+    layer.id = 'review-pick';
+    const under = (event: MouseEvent) => {
+      layer.style.pointerEvents = 'none';
+      const node = doc.elementFromPoint(event.clientX, event.clientY);
+      layer.style.pointerEvents = '';
+      return node === doc.documentElement || node === doc.body ? null : node;
+    };
+    layer.addEventListener('pointermove', event => {
+      const node = under(event);
+      if (node?.hasAttribute('data-review-hover')) return;
       clearMarks(doc, 'data-review-hover');
-      node.setAttribute('data-review-hover', '');
+      node?.setAttribute('data-review-hover', '');
     }, { signal });
+    layer.addEventListener('pointerleave', () => clearMarks(doc, 'data-review-hover'), { signal });
+    layer.addEventListener('click', event => {
+      const node = under(event);
+      if (node) emit(FrameEvent.Selected({ selection: selectionOf(node), requestToken: null }));
+    }, { signal });
+    const showLayer = (shown: boolean) => {
+      if (!shown) layer.remove();
+      else if (!layer.isConnected) doc.documentElement.append(layer);
+    };
 
     const observer = new MutationObserver(check);
     observer.observe(doc.body, { childList: true, subtree: true });
     detach = () => {
       listeners.abort();
+      layer.remove();
       observer.disconnect();
       window.clearTimeout(timer);
       restore.forEach(reset => reset());

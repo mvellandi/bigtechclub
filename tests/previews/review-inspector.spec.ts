@@ -12,8 +12,9 @@ const trails = (page: Page) => frame(page, 'Field Quest').locator('.quest-trails
 async function selectMembersTrail(page: Page, part: 'link' | 'heading' = 'link') {
   await page.getByRole('button', { name: 'Select element' }).click();
   const link = trails(page).filter({ hasText: 'Find members' });
-  if (part === 'heading') await link.locator('strong').click();
-  else await link.click({ position: { x: 5, y: 5 } });
+  // The picking layer covers the page, so the click skips the actionability check and lands on the layer.
+  if (part === 'heading') await link.locator('strong').click({ force: true });
+  else await link.click({ position: { x: 5, y: 5 }, force: true });
   await waitForSettled(page);
 }
 
@@ -103,4 +104,24 @@ test('the Text section appears only for an element with its own text, and icons 
 
   await inspector.getByRole('group', { name: 'Flow' }).getByRole('button', { name: 'Horizontal' }).hover();
   await expect(page.locator('.tip-popup', { hasText: 'Horizontal' })).toBeVisible();
+});
+
+test('selection reads the normal state of an element with hover styles', async ({ page }) => {
+  await page.goto(board);
+  const button = frame(page, 'Pocket Atlas').getByRole('link', { name: 'Explore the landscape' });
+  const hovered = () => button.evaluate(node => node.matches(':hover'));
+  const background = () => button.evaluate(node => getComputedStyle(node).backgroundColor);
+  expect(await background()).toBe('rgba(0, 0, 0, 0)');
+  await button.hover();
+  expect(await hovered()).toBe(true);
+  await page.mouse.move(0, 0);
+  await expect.poll(background).toBe('rgba(0, 0, 0, 0)');
+
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await button.hover({ force: true });
+  expect(await hovered()).toBe(false);
+  await button.click({ force: true });
+  await waitForSettled(page);
+  const fill = page.getByRole('region', { name: 'Inspector' }).getByRole('region', { name: 'Fill' });
+  await expect(fill.getByRole('button', { name: 'Add fill' })).toBeVisible();
 });
