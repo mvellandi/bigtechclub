@@ -334,7 +334,7 @@ const ReviewBoard = Html.component({
                       path: hasRoute ? path : null,
                       css: model.showChanges ? changesCss(model.changes.filter(change => change.app === app && change.variant === group.id)) : '',
                       picking: picking && focused,
-                      selected: selected?.variant === group.id ? selectorFor(selected.identity, 'one') : null,
+                      selected: selected?.variant === group.id ? selectorFor(selected.identity, model.scope.instances) : null,
                       request: request?.variant === group.id ? request : null,
                     },
                   },

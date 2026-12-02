@@ -17,8 +17,10 @@ export const HomePage = Html.component({
     h.h1('AI engineering', h.br, 'in the field.'),
     h.p.class('intro').children('Follow a help-center assistant from its first design to release. Meet the people working on problems like yours.'),
     h.div.class('quest-trails').children(
-      routeLink(h, '/book').children(icon(h, BookOpen), h.strong('Read the book'), h.span('The free AI Engineering Atlas'), icon(h, ArrowUpRight)),
-      routeLink(h, '/members').children(icon(h, Users), h.strong('Find members'), h.span('Browse by specialty, interest, or location'), icon(h, ArrowUpRight)),
+      routeLink(h, '/book').attrs({ 'data-review-id': 'trail-link', 'data-review-key': 'book' })
+        .children(icon(h, BookOpen), h.strong('Read the book'), h.span('The free AI Engineering Atlas'), icon(h, ArrowUpRight)),
+      routeLink(h, '/members').attrs({ 'data-review-id': 'trail-link', 'data-review-key': 'members' })
+        .children(icon(h, Users), h.strong('Find members'), h.span('Browse by specialty, interest, or location'), icon(h, ArrowUpRight)),
     ),
   ),
 });

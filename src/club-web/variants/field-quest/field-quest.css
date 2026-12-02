@@ -46,6 +46,8 @@
 .quest-trails a {
   position: relative;
   display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: center;
   gap: .5rem;
   padding: 1.5rem;
   color: inherit;
@@ -57,7 +59,9 @@
 }
 .quest-trails a + a { background: var(--quest-coral); }
 .quest-trails a:is(:hover, :focus-visible) strong { text-decoration: underline; }
-.quest-trails strong { font-size: 1.5rem; }
+.quest-trails a > svg:first-child { grid-column: 1; grid-row: 1; }
+.quest-trails strong { grid-column: 2; grid-row: 1; font-size: 1.5rem; }
+.quest-trails span { grid-column: 1 / -1; }
 .quest-trails svg:last-child { position: absolute; top: 1rem; right: 1rem; }
 @media (max-width: 640px) {
   .quest-header nav { order: 1; width: 100%; justify-content: space-between; gap: 0; }

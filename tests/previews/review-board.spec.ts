@@ -299,7 +299,7 @@ async function phoneDraft(page: Page, value: string) {
   await expect(page.getByRole('region', { name: draftGroup })).toContainText(value);
 }
 
-async function submitPhoneDraft(page: Page, revision: number) {
+async function submitDraft(page: Page, revision: number) {
   await page.getByRole('region', { name: draftGroup }).getByRole('button', { name: 'Submit change set' }).click();
   await waitForSettled(page);
   await expect(page.getByRole('region', { name: fieldHistory })).toContainText(`Revision ${revision} · queued`);
@@ -330,7 +330,7 @@ test('the local queue moves a revised phone draft from board to CLI and back for
   const ref = ({ id, revision }: RequestRecord) => ({ id, revision });
   await page.goto(board + '&path=/members');
   await phoneDraft(page, '27px');
-  await submitPhoneDraft(page, 1);
+  await submitDraft(page, 1);
   const [first] = queueCli<RequestRecord[]>(base, 'list');
   expect(first.submission.changes).toHaveLength(1);
   expect(first.submission.changes[0]).toMatchObject({
@@ -343,7 +343,7 @@ test('the local queue moves a revised phone draft from board to CLI and back for
 
   await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill(desired);
   await waitForSettled(page);
-  await submitPhoneDraft(page, 2);
+  await submitDraft(page, 2);
   const [current] = queueCli<RequestRecord[]>(base, 'list');
   expect(current).toMatchObject({ id: first.id, revision: 2 });
   const result = queueCli<{ error: string }>(base, 'report', {
@@ -417,7 +417,7 @@ test('a changed source precondition is recorded as stale and keeps the draft', a
   const base = baseURL!;
   await page.goto(board + '&path=/members');
   await phoneDraft(page, '33px');
-  await submitPhoneDraft(page, 1);
+  await submitDraft(page, 1);
   const { requests } = queueCli<QueueView>(base, 'history');
   const request = requests.find(record => record.status === 'queued' && record.submission.changes[0].style?.after === '33px')!;
   const ref = { id: request.id, revision: request.revision };
@@ -442,4 +442,51 @@ test('a changed source precondition is recorded as stale and keeps the draft', a
   await history.getByText('Revision 1 · stale', { exact: false }).click();
   await expect(history).toContainText(reason);
   await expect(page.getByRole('region', { name: draftGroup })).toContainText('33px');
+});
+
+test('both Field Quest trail links can be selected and submitted as one scope', async ({ page, context, baseURL }) => {
+  await page.goto(board);
+  const fieldQuest = frame(page, 'Field Quest');
+  const trails = fieldQuest.locator('.quest-trails > a');
+  const book = trails.filter({ hasText: 'Read the book' });
+  const members = trails.filter({ hasText: 'Find members' });
+  await expect(trails).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await members.click({ position: { x: 5, y: 5 } });
+  await waitForSettled(page);
+  await expect(members).toHaveAttribute('data-review-selected', '');
+  await expect(book).not.toHaveAttribute('data-review-selected', '');
+
+  await page.getByRole('radio', { name: 'Every trail-link in Field Quest' }).check();
+  await waitForSettled(page);
+  await expect(page.getByLabel('Inspector')).toContainText('2 matching elements in this preview');
+  await expect(fieldQuest.locator('[data-review-selected]')).toHaveCount(2);
+  await expect(frame(page, 'Pocket Atlas').locator('[data-review-selected]')).toHaveCount(0);
+
+  const note = 'Place the icon and heading on the same line in both links.';
+  await page.getByLabel('Note').fill(note);
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await waitForSettled(page);
+  await submitDraft(page, 1);
+  const history = page.getByRole('region', { name: fieldHistory });
+  await history.getByText('trail-link (members) · Revision 1 · queued').click();
+  await expect(history.getByRole('listitem').filter({ hasText: note })).toContainText('every trail-link');
+  const requests = queueCli<RequestRecord[]>(baseURL!, 'list');
+  const request = requests.find(record => record.submission.changes.some(change => change.note === note));
+  expect(request?.submission.changes).toEqual([expect.objectContaining({
+    variant: 'field-quest',
+    note,
+    scope: { instances: 'all', media: '' },
+    element: expect.objectContaining({ selector: '[data-review-id="trail-link"]' }),
+  })]);
+
+  const change = request!.submission.changes[0];
+  const preview = await context.newPage();
+  await preview.goto(change.url);
+  await waitForSettled(preview);
+  await expect(preview.locator(change.element.selector)).toHaveText([
+    /Read the book/, /Find members/,
+  ]);
+  await preview.close();
 });

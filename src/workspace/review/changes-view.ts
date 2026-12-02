@@ -3,7 +3,11 @@ import { Button } from '@effect/ui-kit';
 import type { RequestRecord } from './queue/protocol';
 import { appFor, type Board } from './board-state';
 import { Message } from './board-message';
-import { mediaLabel } from './change-set';
+import { mediaLabel, type Change } from './change-set';
+
+function instanceScopeText(change: Change) {
+  return change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '';
+}
 
 function observedVariants(request: RequestRecord) {
   return request.report?.status === 'applied' ? [...new Set(request.report.evidence.previews.map(preview => preview.variant))] : [];
@@ -39,6 +43,7 @@ function recordedRequests(h: Html.H<Message>, model: Board, openedCommit: string
             h.p('Source commit ', h.code(submission.baseCommit)),
             h.ul(submission.changes.map(change => h.li.key(change.id).children(
               h.a.attrs({ href: change.url, target: '_blank', rel: 'noreferrer' }).children(change.element.label),
+              instanceScopeText(change),
               change.style && [' · ', h.code(change.style.property), ' ', change.style.before, ' → ', h.strong(change.style.after)],
               ' · ', change.viewport.width + ' px', change.scope.media && ' · ' + mediaLabel(change.scope.media),
               change.note && ' · ' + change.note,
@@ -96,7 +101,7 @@ export function changesView(h: Html.H<Message>, model: Board, openedCommit: stri
           h.button.class('link').attr('type', 'button').on('click', Message.Reveal({ change })).children(change.element.label),
           h.span.class('where').children(
             h.code(change.path), change.scope.media && ` · ${mediaLabel(change.scope.media)}`,
-            change.scope.instances === 'all' && change.element.reviewKey && ` · every ${change.element.reviewId}`,
+            instanceScopeText(change),
           ),
           h.span.class('what').children(change.style
             ? [h.code(change.style.property), ` ${change.style.before} → `, h.strong(change.style.after)]

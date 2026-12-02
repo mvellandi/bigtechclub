@@ -17,6 +17,7 @@ export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
 
 export const Selection = Schema.Struct({
   identity: Identity,
+  matchingCount: Schema.Int,
   routeId: Schema.NullOr(Schema.String),
   path: Schema.String,
   url: Schema.String,
@@ -75,8 +76,10 @@ function selectionOf(element: Element): typeof Selection.Type {
 
   const frame = win.workspaceBridge;
   const owner = frame?.ownerAt(frame.root, element);
+  const identity = identify(element);
   return {
-    identity: identify(element),
+    identity,
+    matchingCount: identity.reviewKey ? doc.querySelectorAll(selectorFor(identity, 'all')).length : 1,
     routeId: doc.querySelector('main[data-route-id]')?.getAttribute('data-route-id') ?? null,
     path: pathOf(win),
     url: win.location.href,
@@ -171,7 +174,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
         previousSelection = config.selected;
         clearMarks(doc, 'data-review-selected');
         if (config.selected && pathOf(win) === config.path) {
-          doc.querySelector(config.selected)?.setAttribute('data-review-selected', '');
+          doc.querySelectorAll(config.selected).forEach(node => node.setAttribute('data-review-selected', ''));
         }
       }
       if (config.path !== sentPath) {

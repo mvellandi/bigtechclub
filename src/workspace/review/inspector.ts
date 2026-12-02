@@ -89,6 +89,9 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
           identity.path ? `The same element in every ${identity.reviewId} in ${variantName}` : `Every ${identity.reviewId} in ${variantName}`,
         ),
       ) : h.p(h.span('Elements'), 'This element only'),
+      identity.reviewKey && scope.instances === 'all' && h.p(
+        `${selected.matchingCount} matching ${selected.matchingCount === 1 ? 'element' : 'elements'} in this preview`,
+      ),
       h.label('Widths', h.select.value(scope.media).on('change', ({ value }) =>
         Message.ScopeChanged({ scope: { ...scope, media: value } }),
       ).children(mediaOptions.map(option => h.option.attr('value', option.value).children(option.label)))),
