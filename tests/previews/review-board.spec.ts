@@ -33,6 +33,9 @@ test('the journey Home, Directory, Member profile, Back stays aligned across var
   await pocketAtlas.getByRole('main').getByRole('link', { name: 'Find members' }).click();
   await expect(fieldQuest.getByRole('heading', { name: 'Member directory' })).toBeVisible();
   await expect(page).toHaveURL(/path=%2Fmembers/);
+  await waitForSettled(page);
+  await expect(pocketAtlas.locator('#root[data-variant="pocket-atlas"] [data-review-key="mina-rao"]')).toBeVisible();
+  await expect(fieldQuest.locator('#root[data-variant="field-quest"] [data-review-key="mina-rao"]')).toBeVisible();
 
   await fieldQuest.getByRole('link', { name: 'Mina Rao' }).click();
   await expect(pocketAtlas.getByRole('heading', { name: 'Mina Rao' })).toBeVisible();
@@ -185,6 +188,7 @@ test('a route that only some variants have gives them focus and puts the others 
   const pocketAtlas = frame(page, 'Pocket Atlas');
   const readingRoom = page.locator('iframe[title="Reading Room at 390 px"]');
   await expect(readingRoom.contentFrame().getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(readingRoom.contentFrame().locator('#root')).toHaveAttribute('data-variant', 'reading-room');
 
   await pocketAtlas.getByRole('main').getByRole('link', { name: 'Find members' }).click();
   await expect(pocketAtlas.getByRole('heading', { name: 'Member directory' })).toBeVisible();

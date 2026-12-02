@@ -5,6 +5,7 @@ test('the production root and Club Web use Pocket Atlas', async ({ page }) => {
   for (const path of ['/', '/club-web/', '/club-web/?variant=reading-room']) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: /Find your way/ })).toBeVisible();
+    await expect(page.locator('#root')).toHaveAttribute('data-variant', 'pocket-atlas');
     await expect(page.getByRole('button', { name: 'Variants' })).toHaveCount(0);
     expect(await page.evaluate(() => window.workspaceBridge)).toBeUndefined();
   }

@@ -1,14 +1,15 @@
 import { defaultVariant } from './default';
+import { applicationRoot } from '../ui/mount';
 import '../../themes/pocket-atlas.css';
 import '../../themes/components.css';
 import '../../main.css';
 
 async function start() {
-  if (import.meta.env.DEV) {
-    const { developmentVariant } = await import('./variants.dev');
-    return developmentVariant().mount(import.meta.hot);
-  }
-  return defaultVariant.mount();
+  const variant = import.meta.env.DEV
+    ? (await import('./variants.dev')).developmentVariant()
+    : defaultVariant;
+  applicationRoot().dataset.variant = variant.id;
+  return variant.mount(import.meta.hot);
 }
 
 void start();
