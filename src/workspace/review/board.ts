@@ -16,7 +16,7 @@ import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
-import { currentRequest, QueueCommand, retireVerified, snapshot } from './queue/board-command';
+import { currentRequest, QueueCommand, retireVerified, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit } from './queue/client';
 import { Commit } from './queue/protocol';
 import './board.css';
@@ -154,7 +154,7 @@ const ReviewBoard = Html.component({
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
     };
     return $.set(initial).run(updateLocation(initial),
-      QueueCommand.make({ action: { type: 'history' }, openedCommit: $.props.openedCommit }));
+      QueueCommand.make({ action: { type: 'history' } }));
   },
   head: () => [Head.title('Review board · Big Tech Club')],
   update: {
@@ -283,7 +283,7 @@ const ReviewBoard = Html.component({
     SubmitChanges: ($, { variant }) => {
       if ($.model.queueBusy || !$.model.queue) return $.model;
       const baseCommit = $.model.queue.commit;
-      const entries = $.model.changes.filter(change => change.app === $.model.app && change.variant === variant);
+      const entries = unsubmitted($.model.changes, $.model.queue).filter(change => change.app === $.model.app && change.variant === variant);
       const changes = entries.map(change => snapshot(change, baseCommit));
       if (!changes.length) return $.model;
       if (changes.some(change => !change)) {
@@ -292,26 +292,25 @@ const ReviewBoard = Html.component({
       const drafts = changes.filter(change => change !== null);
       const existing = currentRequest($.model.queue.requests, drafts);
       return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
-        action: { type: 'submit', changes: drafts, baseCommit, existing }, openedCommit: $.props.openedCommit,
+        action: { type: 'submit', changes: drafts, baseCommit, existing },
       }));
     },
     AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
-      .run(QueueCommand.make({ action: { type: 'authorize', request }, openedCommit: $.props.openedCommit })),
+      .run(QueueCommand.make({ action: { type: 'authorize', request } })),
     RefreshQueue: ($) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
-      .run(QueueCommand.make({ action: { type: 'history' }, openedCommit: $.props.openedCommit })),
+      .run(QueueCommand.make({ action: { type: 'history' } })),
     ReviewRequest: ($, { ref, status }) => {
       if ($.model.queueBusy) return $.model;
       const commit = $.props.openedCommit;
       const request = $.model.queue?.requests.find(request => request.id === ref.id && request.revision === ref.revision);
-      const showingDraftStyles = $.model.showChanges && $.model.changes.some(change => change.variant === request?.submission.variant && change.style);
+      const showingDraftStyles = $.model.showChanges && unsubmitted($.model.changes, $.model.queue).some(change => change.variant === request?.submission.variant && change.style);
       if (status === 'verified' && (showingDraftStyles || !commit || commit !== $.model.queue?.commit)) return $.model;
       return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
         action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
-        openedCommit: commit,
       }));
     },
     QueueUpdated: ($, { queue, status }) => $.evolve({
-      queue, queueBusy: false, queueStatus: status, changes: retireVerified($.model.changes, queue, $.props.openedCommit),
+      queue, queueBusy: false, queueStatus: status, changes: retireVerified($.model.changes, queue),
     }),
     QueueFailed: ($, { status }) => $.evolve({ queueBusy: false, queueStatus: status }),
     Status: ($, { status }) => $.evolve({ status }),
@@ -379,7 +378,7 @@ const ReviewBoard = Html.component({
                     title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
                     config: {
                       path: hasRoute ? path : null,
-                      css: model.showChanges ? changesCss(model.changes.filter(change => change.app === app && change.variant === group.id)) : '',
+                      css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
                       picking: picking && focused,
                       selected: selected?.variant === group.id ? selectorFor(selected.identity, model.scope.instances) : null,
                       request: request?.variant === group.id ? request : null,

@@ -41,13 +41,26 @@ export function currentRequest(requests: readonly RequestRecord[], changes: read
     request.submission.changes.some(saved => changes.some(change => change.id === saved.id))) ?? null;
 }
 
-export function retireVerified(changes: readonly Change[], view: QueueView, openedCommit: string | null) {
-  if (view.commit !== openedCommit) return changes;
-  const verified = view.requests.filter(request => request.status === 'verified' &&
-    request.report?.status === 'applied' && request.report.evidence.commit === view.commit);
-  if (!verified.length) return changes;
-  return changes.filter(change => !verified.some(request =>
-    request.submission.changes.some(saved => sameDraft(change, saved, request.submission.baseCommit))));
+/** Statuses after which a request no longer needs the reviewer or the agent. */
+export const closedStatuses: readonly RequestRecord['status'][] = ['verified', 'rejected', 'superseded'];
+
+function holds(request: RequestRecord, change: Change) {
+  return request.submission.app === change.app && request.submission.variant === change.variant &&
+    request.submission.changes.some(saved => saved.id === change.id && saved.updatedAt === change.updatedAt);
+}
+
+/**
+ * Drafts that are not in a submitted request. A draft returns when the reviewer edits it,
+ * or when its request is stale, blocked, rejected, or replaced.
+ */
+export function unsubmitted(changes: readonly Change[], queue: QueueView | null) {
+  const held = queue?.requests.filter(request => ['proposed', 'queued', 'claimed', 'applied', 'verified'].includes(request.status)) ?? [];
+  return changes.filter(change => !held.some(request => holds(request, change)));
+}
+
+export function retireVerified(changes: readonly Change[], view: QueueView) {
+  const verified = view.requests.filter(request => request.status === 'verified');
+  return changes.filter(change => !verified.some(request => holds(request, change)));
 }
 
 async function withRetryKey(input: Omit<Submission, 'key'>): Promise<Submission> {
@@ -57,10 +70,10 @@ async function withRetryKey(input: Omit<Submission, 'key'>): Promise<Submission>
 }
 
 export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue', {
-  args: { action: Action, openedCommit: Schema.NullOr(Commit) },
+  args: { action: Action },
   success: Message,
 }) {
-  static readonly layer = this.toLayer(({ action, openedCommit }) => Effect.tryPromise(async signal => {
+  static readonly layer = this.toLayer(({ action }) => Effect.tryPromise(async signal => {
     const post = (operation: Parameters<typeof sendQueueOperation>[1]) => sendQueueOperation(window.location.origin, operation, signal);
     let status = '';
     if (action.type === 'submit') {
@@ -74,7 +87,9 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
         ...(existing ? { replaces: { id: existing.id, revision: existing.revision } } : {}),
       });
       const result = decode(RequestRecord, await post({ type: 'submit', submission }));
-      status = `Submitted request revision ${result.revision}.`;
+      status = result.revision > 1 ? `Request updated to revision ${result.revision}.` : 'Request submitted.';
+    } else if (action.type === 'history') {
+      status = `Requests updated at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`;
     } else if (action.type === 'authorize') {
       const { id, revision, submission: { key: _key, ...input } } = action.request;
       const submission = await withRetryKey({ ...input, authorization: 'reviewer', replaces: { id, revision } });
@@ -92,7 +107,7 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
     }
     const queue = decode(QueueView, await post({ type: 'history' }));
     const saved = loadChanges();
-    const remaining = retireVerified(saved, queue, openedCommit);
+    const remaining = retireVerified(saved, queue);
     if (remaining.length !== saved.length) saveChanges(remaining);
     return Message.QueueUpdated({ queue, status });
   }).pipe(Effect.catch(cause => Effect.succeed(Message.QueueFailed({

@@ -35,6 +35,14 @@ function validatePreview(experiences: readonly ExperienceManifest[], app: string
 
 export function reviewQueuePlugin(root: string): Plugin {
   const commit = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const includes = (tested: string) => {
+    try {
+      execFileSync('git', ['merge-base', '--is-ancestor', tested, 'HEAD'], { cwd: root, stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  };
   let db: ReturnType<typeof openQueue> | undefined;
   function store() {
     if (db) return db;
@@ -50,7 +58,7 @@ export function reviewQueuePlugin(root: string): Plugin {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use(queueService({
-        store, commit,
+        store, commit, includes,
         loadPreviewValidator: async () => {
           const { experiences } = await server.ssrLoadModule('/src/workspace/experiences.dev.ts');
           return (app, variant, url) => validatePreview(experiences, app, variant, url);

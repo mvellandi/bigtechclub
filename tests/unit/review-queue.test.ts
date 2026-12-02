@@ -31,13 +31,16 @@ const submission: Submission = {
 let dir: string;
 let now: number;
 let commit: string;
+let ancestors: string[];
 let services: { server: Server; queue: ReturnType<typeof openQueue> }[];
 type Client = Awaited<ReturnType<typeof start>>;
 type Claim = { token: string; request: RequestRecord };
 
 async function start() {
   const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
-  const handle = queueService({ store: () => queue, commit: () => commit, loadPreviewValidator: async () => () => {} });
+  const handle = queueService({
+    store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
+  });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));
   services.push({ server, queue });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -72,6 +75,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'btc-review-'));
   now = 1_000;
   commit = baseCommit;
+  ancestors = [];
   services = [];
 });
 
@@ -131,7 +135,7 @@ test('a claim survives restart and expires at its deadline', async () => {
   expect(history.requests).toMatchObject([{ id: request.id, report: outcome, status: 'stale' }]);
 });
 
-test('proposals require authorization and verification requires the tested checkout', async () => {
+test('proposals require authorization and verification requires a checkout that includes the tested commit', async () => {
   const client = await start();
   const proposal = await submit(client, { ...submission, authorization: 'proposal' });
   expect(await (await client.post({ type: 'list' })).json()).toEqual([]);
@@ -142,9 +146,12 @@ test('proposals require authorization and verification requires the tested check
   const { token } = await claim(client, request);
   const evidence = { commit: testedCommit, previews: [{ variant: 'field-quest', url, observation: 'Target 28px, neighbor 16px.' }], test: 'Preview passed.' };
   expect((await client.post({ type: 'report', ref: request, token, report: { status: 'applied', evidence } })).status).toBe(200);
-  const review = { type: 'review', ref: request, review: { status: 'verified', commit: testedCommit } } as const;
+  const laterCommit = 'c'.repeat(40);
+  const review = { type: 'review', ref: request, review: { status: 'verified', commit: laterCommit } } as const;
   expect((await client.post(review)).status).toBe(409);
-  commit = testedCommit;
+  commit = laterCommit;
+  expect(await (await client.post(review)).json()).toMatchObject({ error: 'The checkout does not include the tested commit.' });
+  ancestors = [testedCommit];
   expect(await (await client.post(review)).json()).toMatchObject({ status: 'verified', report: { evidence } });
   expect(await submit(client, request.submission)).toMatchObject({ status: 'verified', revision: 2 });
 });

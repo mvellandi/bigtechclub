@@ -333,7 +333,7 @@ function queueCli<T>(baseURL: string, type: Operation['type'], input?: unknown, 
 const fieldDirectory = '/club-web/?variant=field-quest#/members';
 const atlasDirectory = '/club-web/#/members';
 const draftGroup = 'Field Quest changes';
-const fieldHistory = 'Field Quest recorded requests';
+const fieldRequests = 'Field Quest requests';
 
 async function phoneDraft(page: Page, value: string) {
   await selectCard(page, 'Field Quest');
@@ -348,7 +348,21 @@ async function submitDraft(page: Page, revision: number) {
   if (!await group.locator('details').evaluate(element => element.hasAttribute('open'))) await group.locator('summary').click();
   await page.getByRole('region', { name: draftGroup }).getByRole('button', { name: 'Submit change set' }).click();
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: fieldHistory })).toContainText('queued');
+  await expect(page.getByRole('region', { name: 'Requests', exact: true })).toContainText(revision > 1 ? `revision ${revision}` : 'Request submitted.');
+  await expect(page.getByRole('region', { name: fieldRequests })).toContainText('queued');
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+}
+
+async function openRequest(page: Page, text: string) {
+  const request = page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: text });
+  await expect(request).toHaveCount(1);
+  if (!await request.evaluate(element => element.hasAttribute('open'))) await request.locator('summary').click();
+  return request;
+}
+
+async function expectInHistory(page: Page, text: string, status: string) {
+  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: text })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Request history' }).locator('details.request').filter({ hasText: text })).toContainText(status);
 }
 
 function trialCss(value: string) {
@@ -437,21 +451,21 @@ test('the local queue moves a revised phone draft from board to CLI and back for
 
   await page.getByRole('button', { name: 'Refresh requests' }).click();
   await waitForSettled(page);
-  const history = page.getByRole('region', { name: fieldHistory });
-  await expect(history).toContainText('applied');
-  await expect(history).toContainText('29px');
+  await expect(page.getByRole('region', { name: 'Requests', exact: true })).toContainText('Requests updated at');
+  const history = await openRequest(page, '29px');
+  await expect(history).toContainText('ready to verify');
   await expect(history).toContainText('390 px');
   await expect(history).not.toContainText(evidence.commit);
-  await expect(history.getByRole('button', { name: 'Verify result' })).toBeDisabled();
+  await expect(page.getByLabel('Show changes in previews')).toHaveCount(0);
+  expect(await style(frame(page, 'Field Quest'), mina, property)).toBe(change.style!.before);
+  await expect(history.getByRole('button', { name: 'Verify result' })).toBeEnabled();
 
-  await page.getByLabel('Show changes in previews').uncheck();
-  await waitForSettled(page);
   const fieldFrame = page.frames().find(frame => frame.url().includes('variant=field-quest'))!;
   await fieldFrame.addStyleTag({ content: trialCss(desired) });
   expect(await style(frame(page, 'Field Quest'), mina, property)).toBe(desired);
   await history.getByRole('button', { name: 'Verify result' }).click();
   await waitForSettled(page);
-  await expect(history).toContainText('verified');
+  await expectInHistory(page, '29px', 'verified');
   await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
   await page.reload();
   await waitForSettled(page);
@@ -476,13 +490,12 @@ test('a note request shows its prompt and can be verified without a preview togg
   } } });
   await page.getByRole('button', { name: 'Refresh requests' }).click();
   await waitForSettled(page);
-  const history = page.getByRole('region', { name: fieldHistory });
-  await expect(history).toContainText('Move the avatar above the name.');
+  const history = await openRequest(page, 'Move the avatar above the name.');
   await expect(history).toContainText('390 px');
   await expect(history.getByRole('button', { name: 'Verify result' })).toBeEnabled();
   await history.getByRole('button', { name: 'Verify result' }).click();
   await waitForSettled(page);
-  await expect(history).toContainText('verified');
+  await expectInHistory(page, 'Move the avatar above the name.', 'verified');
 });
 
 test('a changed source precondition is recorded as stale and keeps the draft', async ({ page, context, baseURL }) => {
@@ -510,8 +523,8 @@ test('a changed source precondition is recorded as stale and keeps the draft', a
   expect(queueCli<RequestRecord>(base, 'report', { ref, token, report: { status: 'stale', reason } })).toMatchObject({ status: 'stale' });
   await page.getByRole('button', { name: 'Refresh requests' }).click();
   await waitForSettled(page);
-  const history = page.getByRole('region', { name: fieldHistory });
-  await expect(history).toContainText(reason);
+  const history = await openRequest(page, reason);
+  await expect(history).toContainText('stale');
   await expect(page.getByRole('region', { name: draftGroup })).toContainText('33px');
 });
 
@@ -540,7 +553,7 @@ test('both Field Quest trail links can be selected and submitted as one scope', 
   await page.getByRole('button', { name: 'Save note' }).click();
   await waitForSettled(page);
   await submitDraft(page, 1);
-  const history = page.getByRole('region', { name: fieldHistory });
+  const history = await openRequest(page, note);
   await expect(history).toContainText('trail-link (members) · queued');
   await expect(history.getByRole('listitem').filter({ hasText: note })).toContainText('every trail-link');
   const requests = queueCli<RequestRecord[]>(baseURL!, 'list');

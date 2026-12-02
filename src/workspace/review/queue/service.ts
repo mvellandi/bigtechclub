@@ -26,10 +26,12 @@ async function readOperation(req: IncomingMessage) {
 }
 
 export function queueService({
-  store, commit, loadPreviewValidator,
+  store, commit, includes, loadPreviewValidator,
 }: {
   store: () => ReturnType<typeof openQueue>;
   commit: () => string;
+  /** Tells whether the checkout contains the given commit. */
+  includes: (tested: string) => boolean;
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
 }) {
   async function handle(req: IncomingMessage) {
@@ -77,9 +79,9 @@ export function queueService({
       }
       case 'review':
         if (operation.review.status === 'verified' && operation.review.commit !== commit()) {
-          throw new QueueError('The checkout changed. Reopen the tested commit.', 409);
+          throw new QueueError('The checkout changed. Reload the board.', 409);
         }
-        return queue.review(operation.ref, operation.review);
+        return queue.review(operation.ref, operation.review, includes);
     }
   }
 

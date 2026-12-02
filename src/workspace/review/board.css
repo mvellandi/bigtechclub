@@ -87,5 +87,10 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 .queue-history { display: grid; gap: .5rem; border-top: 1px solid var(--line); padding-top: .75rem; overflow-wrap: anywhere; }
 .queue-history h3 { margin: .25rem 0; font-size: 1rem; }
 .queue-history details { font-size: .875rem; }
+.queue-history h2 { margin: 0; font-size: 1.15rem; }
+.queue-history .request { border-top: 0; border-bottom: 1px solid var(--muted); padding: .35rem 0; }
+.queue-history .request summary { margin: 0; }
+.queue-history summary { cursor: pointer; }
+.queue-history summary .status { font-weight: 400; color: #6a5d86; }
 .queue-history ul { margin: .4rem 0; padding-inline-start: 1.15rem; }
 .queue-history .actions { margin-top: .25rem; }

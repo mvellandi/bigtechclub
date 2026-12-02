@@ -131,13 +131,17 @@ export function openQueue(path: string, clock = Date.now, leaseMs = 30 * 60_000)
         return record(latest(ref.id)!);
       });
     },
-    review(ref: typeof Reference.Type, review: { status: 'verified'; commit: string } | { status: 'rejected'; reason: string }) {
+    review(
+      ref: typeof Reference.Type,
+      review: { status: 'verified'; commit: string } | { status: 'rejected'; reason: string },
+      includes: (tested: string) => boolean = tested => review.status === 'verified' && tested === review.commit,
+    ) {
       return transaction(now => {
         const row = requireCurrent(ref);
         const { report } = record(row);
         if (row.status !== 'applied' || report?.status !== 'applied') throw new QueueError('Request is not awaiting review.', 409);
-        if (review.status === 'verified' && report.evidence.commit !== review.commit) {
-          throw new QueueError('Open the tested commit before verifying this request.', 409);
+        if (review.status === 'verified' && !includes(report.evidence.commit)) {
+          throw new QueueError('The checkout does not include the tested commit.', 409);
         }
         write(row, review.status, now, { report: row.report, reason: review.status === 'rejected' ? review.reason : null });
         return record(latest(ref.id)!);
