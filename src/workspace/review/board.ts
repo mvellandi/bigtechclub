@@ -50,11 +50,34 @@ const persist = Command.make('SaveReviewChanges', {
   return status ? Message.Status({ status }) : Component.noop;
 }));
 
-const recordChange = Command.make('RecordReviewChange', { args: { change: Change } }, ({ change }) =>
+const recordChange = Command.make('RecordReviewChange', { args: { change: Change, request: Schema.Boolean } }, ({ change, request }) =>
   Effect.sync(() => Message.ChangeCommitted({
-    change: { ...change, id: crypto.randomUUID(), updatedAt: new Date().toISOString() },
+    change: { ...change, id: crypto.randomUUID(), updatedAt: new Date().toISOString() }, request,
   })),
 );
+
+/** The queue sets for unsubmitted changes: one set per variant, or a status that explains why none can go. */
+function submissionOf(model: Board, entries: readonly Change[]) {
+  const queue = model.queue!;
+  const changes = entries.map(snapshot);
+  if (changes.some(change => !change)) return { status: 'A change has no source commit. Select its element again, then submit.', sets: [] };
+  const drafts = changes.filter(change => change !== null);
+  const sets = [...new Set(drafts.map(change => change.variant))].map(id => {
+    const set = drafts.filter(change => change.variant === id);
+    return { changes: set, existing: currentRequest(queue.requests, set) };
+  });
+  return { status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…', sets };
+}
+
+/** The unsubmitted changes to the selected element, in any scope. */
+function elementDrafts(model: Board) {
+  const selected = model.selected;
+  if (!selected) return [];
+  const { identity } = selected;
+  return unsubmitted(model.changes, model.queue).filter(change => change.app === model.app && change.variant === selected.variant
+    && change.element.anchor === identity.anchor && change.element.path === identity.path
+    && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey));
+}
 
 const confirmRemove = Command.make('ConfirmRemoveReviewChanges', {
   args: { app: Schema.String, variant: Schema.String, name: Schema.String },
@@ -239,7 +262,7 @@ const ReviewBoard = Html.component({
       if (!$.model.selected) return $.model;
       const before = valuesFor($.model.selected, $.model.scope).before[property];
       const change = newChange($.model, $.model.selected, { style: { property, before, after: value.trim() }, note: null });
-      return $.run(recordChange.make({ change }));
+      return $.run(recordChange.make({ change, request: false }));
     },
     StylesChanged: ($, { styles }) => {
       const selected = $.model.selected;
@@ -247,6 +270,7 @@ const ReviewBoard = Html.component({
       const { before } = valuesFor(selected, $.model.scope);
       const [first, ...rest] = styles.map(({ property, value }) => recordChange.make({
         change: newChange($.model, selected, { style: { property, before: before[property], after: value.trim() }, note: null }),
+        request: false,
       }));
       return $.run(first, ...rest);
     },
@@ -257,11 +281,34 @@ const ReviewBoard = Html.component({
       if (!$.model.selected) return $.model;
       const note = $.model.note.trim();
       const change = newChange($.model, $.model.selected, { style: null, note });
-      return $.evolve({ status: '' }).run(recordChange.make({ change }));
+      return $.evolve({ status: '' }).run(recordChange.make({ change, request: false }));
     },
-    ChangeCommitted: ($, { change }) => {
+    RequestChange: ($) => {
+      const { selected, queue, queueBusy } = $.model;
+      if (!selected || !queue || queueBusy) return $.model;
+      const note = $.model.note.trim();
+      if (note && note !== findChange($.model, selected, $.model.scope, null)?.note) {
+        return $.evolve({ status: '' }).run(recordChange.make({ change: newChange($.model, selected, { style: null, note }), request: true }));
+      }
+      const entries = elementDrafts($.model);
+      if (!entries.length) return $.evolve({ status: 'Nothing to request yet. Write a note or change a value first.' });
+      const { status, sets } = submissionOf($.model, entries);
+      if (!sets.length) return $.evolve({ status });
+      return $.evolve({ queueBusy: true, status }).run(QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }));
+    },
+    ChangeCommitted: ($, { change, request }) => {
       const remove = change.style ? !change.style.after || change.style.after === change.style.before : !change.note;
       const changes = remove ? $.model.changes.filter(entry => changeKey(entry) !== changeKey(change)) : upsertChange($.model.changes, change);
+      const queue = $.model.queue;
+      if (request && queue && !$.model.queueBusy) {
+        const next = { ...$.model, changes };
+        const { status, sets } = submissionOf(next, elementDrafts(next));
+        if (!sets.length) return $.set({ ...next, status }).run(persist.make({ changes }));
+        return $.set({ ...next, queueBusy: true, status }).run(
+          persist.make({ changes }),
+          QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }),
+        );
+      }
       const status = change.style ? undefined : change.note ? 'Note saved.' : 'Note removed.';
       return $.evolve({ changes }).run(persist.make(status ? { changes, status } : { changes }));
     },
@@ -295,17 +342,10 @@ const ReviewBoard = Html.component({
       const { queue } = $.model;
       const entries = unsubmitted($.model.changes, queue)
         .filter(change => change.app === $.model.app && (variant === null || change.variant === variant));
-      const changes = entries.map(snapshot);
-      if (!changes.length) return $.model;
-      if (changes.some(change => !change)) {
-        return $.evolve({ status: 'A change has no source commit. Select its element again, then submit.' });
-      }
-      const drafts = changes.filter(change => change !== null);
-      const sets = [...new Set(drafts.map(change => change.variant))].map(id => {
-        const set = drafts.filter(change => change.variant === id);
-        return { changes: set, existing: currentRequest(queue.requests, set) };
-      });
-      return $.evolve({ queueBusy: true, status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…' })
+      if (!entries.length) return $.model;
+      const { status, sets } = submissionOf($.model, entries);
+      if (!sets.length) return $.evolve({ status });
+      return $.evolve({ queueBusy: true, status })
         .run(QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }));
     },
     AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })

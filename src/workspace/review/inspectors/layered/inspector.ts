@@ -325,6 +325,7 @@ function detailsLayer(c: Ctx) {
       .on('input', ({ value }) => Message.NoteEdited({ note: value })),
     h.div.class('row').children(
       h.button.attr('type', 'button').on('click', Message.NoteSaved()).children('Save note'),
+      h.button.attr('type', 'button').disabled(model.queueBusy || !model.queue).on('click', Message.RequestChange()).children('Request change'),
       h.button.attr('type', 'button').on('click', Message.ClearedSelection()).children('Clear selection'),
     ),
     h.details(

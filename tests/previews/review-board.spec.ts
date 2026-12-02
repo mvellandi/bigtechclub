@@ -820,3 +820,25 @@ test('an agent can repeat a declared state step on the plain preview with access
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel', { name: step.tab }).getByRole('heading', { name: 'Session archive' })).toBeVisible();
 });
+
+test('Request change saves the note and requests every change to the selected element in one step', async ({ page, baseURL }) => {
+  await page.goto(board + '&path=/members');
+  // A change to another element stays a draft.
+  await selectCard(page, 'Field Quest', luca);
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('31px');
+  await waitForSettled(page);
+  await selectCard(page, 'Field Quest');
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('33px');
+  await waitForSettled(page);
+  const note = 'Make this card feel lighter.';
+  await page.getByLabel('Note').fill(note);
+  await page.getByRole('button', { name: 'Request change' }).click();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
+    .toHaveText('Request submitted. See Requests below.');
+  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.changes.some(change => change.note === note))!;
+  expect(request.submission.changes.map(change => change.note ?? change.style?.after).sort()).toEqual(['33px', note].sort());
+  await expect(page.getByRole('region', { name: draftGroup }).locator('li')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: draftGroup })).toContainText('31px');
+  queueCli(baseURL!, 'withdraw', { ref: { id: request.id, revision: request.revision } });
+});

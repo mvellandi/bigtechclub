@@ -28,7 +28,10 @@ export const Message = UiSchema.TaggedEnum({
   HintClosed: { id: Schema.String },
   NoteEdited: { note: Schema.String },
   NoteSaved: {},
-  ChangeCommitted: { change: Change },
+  /** `request` submits the selected element's changes after the change is saved. */
+  ChangeCommitted: { change: Change, request: Schema.Boolean },
+  /** Saves the note, then submits every change to the selected element as one request. */
+  RequestChange: {},
   ShowChanges: { show: Schema.Boolean },
   Reveal: { change: Change },
   Remove: { id: Schema.String },

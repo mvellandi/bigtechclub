@@ -119,6 +119,7 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
     }).value(model.note).on('input', ({ value }) => Message.NoteEdited({ note: value }))),
     h.div.class('actions').children(
       h.button.attr('type', 'button').on('click', Message.NoteSaved()).children('Save note'),
+      h.button.attr('type', 'button').disabled(model.queueBusy || !model.queue).on('click', Message.RequestChange()).children('Request change'),
       h.button.attr('type', 'button').on('click', Message.ClearedSelection()).children('Clear selection'),
     ),
   );
