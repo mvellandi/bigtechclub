@@ -2,6 +2,11 @@
 
 The review board compares design variants of one app on the same route and records review changes for a coding agent. It is a development tool. It is not part of the production build.
 
+## Choose how to request a change
+
+- **Review board controls.** Use a T3 browser annotation on the control itself, such as a toolbar button or an inspector field.
+- **Variant appearance or behavior.** Select the element inside the preview frame. Record the change or add a note. Submit the variant's change set when it is ready for an agent.
+
 ## Use the board
 
 1. Start the development server with `npm run dev`. Open the launcher and choose **Review board**. The board URL keeps the app, variants, width, route, and scenario.
@@ -16,7 +21,8 @@ The review board compares design variants of one app on the same route and recor
 5. Edit values in the inspector. Each edit becomes a change at once. A changed row has a reset button. Use **Note** for a change that the properties cannot express.
 6. The **Changes** list collects all changes per variant, across pages. The list survives a reload of the board. Choose a change to open its page and select its element. Clear **Show changes in previews** to compare with the source.
 7. Use **Panel design** above the inspector to compare inspector designs. **Field list** is the default. **Layered panel** is a design exercise: **Layer** 0 is an empty panel, and each higher layer adds one section. The board URL keeps the design and layer as `inspector` and `layer`, for example `/review/?variants=pocket-atlas,field-quest&width=390&inspector=layered&layer=2`. Both designs record the same changes.
-8. Choose **Copy change set** or **Download** for a variant. Give the set to a coding agent in one request.
+8. Choose **Submit change set** in the variant's **Changes** group to authorize an agent to apply the saved changes. The queue captures a copy of the changes at submission. Use **Copy change set** or **Download** if you need to give the set to an agent separately.
+9. Open the request under **Recorded requests**. An applied request lists the tested commit, test result, and preview links. Open the board at the tested commit. Clear **Show changes in previews**. Check the linked previews. Choose **Verify result** if they match the request.
 
 The change set format is version 4. It is defined in `src/workspace/review/change-set.ts`. The development iframe bridge supplies the Effect UI component name and instance path. The `file` and `line` fields are `null`.
 
@@ -32,7 +38,7 @@ The inspector shows the log entry number, the Model, and the props of the select
 
 - The board works only with development servers on the same origin.
 - A change applies to one variant. A fix for a shared component needs a note that names the other variants.
-- Change sets are stored in this browser only. Export a set to keep or share it.
+- Draft changes stay in this browser. Submitted requests stay in the local queue for this checkout.
 - An element without a review ID is identified by its child path from the nearest review ID, `main`, or `body`. A structural source change can break that path. The board reports when it cannot find the element of a change.
 - The inspector edits a fixed set of longhand CSS properties. Notes cover structure, content, and behavior.
 - Focus compares route IDs. A page must mark a missing record with `data-review-id="not-found"`, or its variant stays in focus and shows its own not-found page.
