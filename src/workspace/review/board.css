@@ -15,6 +15,15 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 .board { padding: 0 16px 2rem; }
 .board-bar { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; padding: .75rem 0; border-bottom: 2px solid; }
 .board-bar h1 { margin: 0; font: normal 1.6rem/1 Georgia, serif; letter-spacing: -.03em; }
+.board-bar .choices { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: .5rem; background: var(--muted); }
+.board-bar .tip { display: contents; }
+.board-bar .choices button {
+  display: grid; place-items: center; width: 2.25rem; height: 2rem; padding: 0; border: 0;
+  background: none; cursor: pointer;
+}
+.board-bar .choices button:hover { background: var(--paper); }
+.board-bar .choices button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.board-bar .choices button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .board-state { margin: .5rem 0; overflow-wrap: anywhere; }
 .board-body { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) 22rem; align-items: start; }
 @media (max-width: 900px) { .board-body { grid-template-columns: minmax(0, 1fr); } }

@@ -1,6 +1,7 @@
 import { Command, Component, Head, Mount } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
+import { Monitor, Smartphone, Tablet } from 'lucide';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
@@ -9,6 +10,7 @@ import {
 } from './board-state';
 import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, upsertChange } from './change-set';
 import { changesView } from './changes-view';
+import { iconChoices } from './controls/controls';
 import { inspector } from './inspector';
 import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
@@ -20,6 +22,15 @@ import { Commit } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
+const widthDevices = {
+  390: { name: 'Phone', icon: Smartphone },
+  768: { name: 'Tablet', icon: Tablet },
+  1280: { name: 'Desktop', icon: Monitor },
+};
+const widthChoices = Width.literals.map(width => {
+  const { name, icon } = widthDevices[width];
+  return { width, value: String(width), label: `${name} (${width} px)`, icon };
+});
 
 const shareUrl = Command.make('ShareBoardState', { args: locationFields }, ({ app, variants, width, path, scenario, inspector, layer }) =>
   Effect.sync(() => {
@@ -329,14 +340,13 @@ const ReviewBoard = Html.component({
             group.name,
           )),
         ),
-        h.fieldset(
-          h.legend('Width'),
-          Width.literals.map(value => h.label(
-            h.input.attrs({ type: 'radio', name: 'width' }).checked(width === value)
-              .on('change', Message.WidthChanged({ width: value })),
-            `${value} px`,
-          )),
-        ),
+        iconChoices({ h, model }, {
+          id: 'preview-width', label: 'Preview width', value: String(width), choices: widthChoices,
+          choose: value => {
+            const choice = widthChoices.find(choice => choice.value === value);
+            return choice ? Message.WidthChanged({ width: choice.width }) : undefined;
+          },
+        }),
         h.label('Start from', h.select.value('').on('change', ({ value }) => Message.StartedPreview({ url: value })).children(
           h.option.attr('value', '').children('Choose a preview…'),
           startLinks.map(link => h.option.attr('value', link.href).children(link.label)),

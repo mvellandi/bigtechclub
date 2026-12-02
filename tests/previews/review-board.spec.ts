@@ -26,6 +26,39 @@ async function selectCard(page: Page, variant: string, card = mina) {
   await page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: `member-card (${key})` }).click();
 }
 
+test('the preview width icons switch both frames and keep the width in the URL', async ({ page }) => {
+  await page.goto(board);
+  const widths = page.getByRole('group', { name: 'Preview width' });
+  const phone = widths.getByRole('button', { name: 'Phone (390 px)' });
+  const tablet = widths.getByRole('button', { name: 'Tablet (768 px)' });
+  const desktop = widths.getByRole('button', { name: 'Desktop (1280 px)' });
+  await expect(widths.getByRole('button')).toHaveCount(3);
+  await expect(phone).toHaveAttribute('aria-pressed', 'true');
+
+  await tablet.hover();
+  await waitForSettled(page);
+  await expect(page.locator('.tip-popup', { hasText: 'Tablet (768 px)' })).toBeVisible();
+  await tablet.click();
+  await waitForSettled(page);
+  await expect(tablet).toHaveAttribute('aria-pressed', 'true');
+  await expect(widths.getByRole('button', { pressed: true })).toHaveCount(1);
+  await expect(frame(page, 'Pocket Atlas', 768).getByRole('main')).toBeVisible();
+  await expect(frame(page, 'Field Quest', 768).getByRole('main')).toBeVisible();
+
+  await tablet.press('ArrowRight');
+  await waitForSettled(page);
+  await expect(desktop).toBeFocused();
+  await desktop.press('Enter');
+  await waitForSettled(page);
+  await expect(page).toHaveURL(/[?&]width=1280(?:&|$)/);
+  await expect(desktop).toHaveAttribute('aria-pressed', 'true');
+
+  await page.reload();
+  await expect(desktop).toHaveAttribute('aria-pressed', 'true');
+  await expect(frame(page, 'Pocket Atlas', 1280).getByRole('main')).toBeVisible();
+  await expect(frame(page, 'Field Quest', 1280).getByRole('main')).toBeVisible();
+});
+
 test('the journey Home, Directory, Member profile, Back stays aligned across variants', async ({ page }) => {
   await page.goto(board);
   const pocketAtlas = frame(page, 'Pocket Atlas');
@@ -272,7 +305,8 @@ test('the inspector resolves member ownership again after a preview remount', as
   };
   const first = await select(390);
   expect(first).toBeTruthy();
-  await page.getByRole('radio', { name: '768 px' }).check();
+  await page.getByRole('button', { name: 'Tablet (768 px)' }).click();
+  await waitForSettled(page);
   await expect(preview(390)).toHaveCount(0);
   const second = await select(768);
   expect(second).toBeTruthy();

@@ -11,6 +11,7 @@ import { Message } from '../board-message';
 import { positions, type Position, type Style } from './css';
 
 export interface Ctx { h: Html.H<Message>; model: Board; selected: Selected }
+type ControlCtx = Pick<Ctx, 'h' | 'model'>;
 type Child = View.Input<Message>;
 type TipParts = Parameters<Parameters<typeof Tooltip<Message>>[1]['view']>[0];
 
@@ -31,7 +32,7 @@ export const set = (styles: Style[]) => styles.length === 1
   : Message.StylesChanged({ styles });
 
 /** Wraps a trigger with a tooltip whose open state is the board's `hint`. */
-export function tip(c: Ctx, id: string, label: string, draw: (tooltip: TipParts) => Child) {
+export function tip(c: ControlCtx, id: string, label: string, draw: (tooltip: TipParts) => Child) {
   const { h, model } = c;
   return Tooltip(h, {
     key: id,
@@ -47,8 +48,8 @@ export function tip(c: Ctx, id: string, label: string, draw: (tooltip: TipParts)
 export interface Choice { value: string; label: string; icon: IconNode }
 
 /** A row of icon buttons with one pressed value. `choose` returns the message for a chosen value. */
-export function iconChoices(c: Ctx, options: {
-  id: string; label: string; value: string | null; choices: Choice[]; choose: (value: string) => Message; disabled?: boolean;
+export function iconChoices(c: ControlCtx, options: {
+  id: string; label: string; value: string | null; choices: Choice[]; choose: (value: string) => Message | undefined; disabled?: boolean;
 }) {
   const { h } = c;
   const { id, label, value, choices, choose, disabled } = options;
