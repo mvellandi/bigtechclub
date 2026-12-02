@@ -17,6 +17,7 @@ Prefer established, well-maintained libraries over custom implementations.
 8. A preview test fails when the Effect UI message log records a `Failed` or `LayerFailed` entry. Fix the cause. Do not remove the check.
 9. Run `npm run previews:list` to get the path of every named preview.
 10. During `vite dev`, the Effect UI DevTools MCP server runs at `http://127.0.0.1:4774/mcp`. Use `find_instances`, `get_state`, `get_chain`, and `wait` to diagnose behavior before you change code.
+11. Review board work has two separate procedures. Read `roles/README.md` in the `bigtechclub-plans` directory to choose one. A change to the review board tool (`src/workspace/`) follows the role `review-board-developer`. A change to a variant that a reviewer records on the board follows the role `variant-change-implementer`.
 
 ## RESPONSE INSTRUCTIONS
 
