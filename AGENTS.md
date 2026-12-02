@@ -7,7 +7,7 @@ Prefer established, well-maintained libraries over custom implementations.
 ## UX workspace
 
 1. Read `central/direction.md` and `central/architecture-principles.md` before changing an app boundary.
-   Plans, decisions, and next steps are private. They are in `plan.md` in the `bigtechclub-plans` directory next to the main checkout, if it exists. The main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`. Record new plans and decisions there, not in this repository.
+   Plans, decisions, and next steps are private. They are in `plan.md` in the `bigtechclub-plans` directory next to the main checkout, if it exists. The main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`. Record new plans and decisions there, not in this repository. `README.md` in that directory maps it: decisions, domain assessments, roles, research, and history.
 2. For an app with a variant registry, define each design and its named previews in `src/<app>/variants/<id>/variant.ts`. Follow the app’s contract. Register the variant once in `variants.dev.ts`. Add journey coverage under `tests/previews/`. Change the production default only when requested.
 3. Use the document query parameter `variant` to select a design. Use `scenario` for fixture-backed states. Use the normal route and filters for states they already represent. Verify each named preview URL in a fresh tab.
 4. For parallel T3 work, give each implementer one variant directory and a review journey. Assign registry integration and the final `docs/` build to one owner.
@@ -17,7 +17,7 @@ Prefer established, well-maintained libraries over custom implementations.
 8. A preview test fails when the Effect UI message log records a `Failed` or `LayerFailed` entry. Fix the cause. Do not remove the check.
 9. Run `npm run previews:list` to get the path of every named preview.
 10. During `vite dev`, the Effect UI DevTools MCP server runs at `http://127.0.0.1:4774/mcp`. Use `find_instances`, `get_state`, `get_chain`, and `wait` to diagnose behavior before you change code.
-11. Review board work has two separate procedures. Read `roles/README.md` in the `bigtechclub-plans` directory to choose one. A change to the review board tool (`src/workspace/`) follows the role `review-board-developer`. A change to a variant that a reviewer records on the board follows the role `variant-change-implementer`.
+11. Named roles do review board work and UX research. Read `roles/README.md` in the `bigtechclub-plans` directory to choose one. A change to the review board tool (`src/workspace/`) follows `review-board-developer`. A change to a variant, from the board or from an annotation, follows `variant-change-implementer`. A question about how other tools solve a design problem follows `ux-researcher`.
 
 ## RESPONSE INSTRUCTIONS
 
