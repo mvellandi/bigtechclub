@@ -1,4 +1,4 @@
-import { Html } from '@effect/ui/html';
+import { Html } from 'effect/ui/html';
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide';
 import type { Book, Chapter } from '../../../data/domain';
 import { ChapterQuiz } from '../../../ui/chapter-quiz';

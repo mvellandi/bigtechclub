@@ -1,6 +1,6 @@
-import { Command, Component, Head, UiSchema } from '@effect/ui';
-import { Html, HtmlCommand } from '@effect/ui/html';
-import { Tabs } from '@effect/ui-kit';
+import { Command, Component, Head, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand } from 'effect/ui/html';
+import { Tabs } from 'effect/ui/kit';
 import { Effect, Schema } from 'effect';
 import { CalendarDays, MessageSquare, Play, Radio, Video } from 'lucide';
 import { GetProgram } from '../data/club-fixtures';

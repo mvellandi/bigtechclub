@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from '@effect/vitest';
-import { BrowserHost, Html } from '@effect/ui/html';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { Context, Effect, Layer, Schema } from 'effect';
 
 const Label = Context.Service<{ readonly text: string }>('TestLabel');

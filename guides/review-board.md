@@ -23,8 +23,8 @@ The change set format is version 4. It is defined in `src/workspace/review/chang
 Each change also records `element.state`, the state of the owning component instance when the reviewer selected the element:
 
 - `model` and `props`: the instance's Model and props, encoded with its Schemas.
-- `entries`: the instance's message log entries in Wire format. `Story.fromLog(Component, entries, { path })` from `@effect/ui/testing` replays them to that state, so an agent can reproduce it in a Story or Scene test.
-- `session` and `seq`: the preview frame's DevTools session and its latest log entry at selection. While that session is open, the DevTools MCP tool `show_entry` paints the preview as the reviewer saw it. `resume` returns to the live page.
+- `entries`: the instance's message log entries in Wire format. `Story.fromLog(Component, entries, { path })` from `effect/ui/testing` replays them to that state, so an agent can reproduce it in a Story or Scene test.
+- `session` and `seq`: the preview frame's DevTools session and its latest log entry at selection. While that session is open, the `@effect/ui-devtools` MCP tool `show_entry` paints the preview as the reviewer saw it. `resume` returns to the live page.
 
 The inspector shows the log entry number, the Model, and the props of the selected element's instance.
 

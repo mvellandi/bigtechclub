@@ -1,5 +1,5 @@
-import { Command, Component, Head, Mount } from '@effect/ui';
-import { BrowserHost, Html } from '@effect/ui/html';
+import { Command, Component, Head, Mount } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';

@@ -1,4 +1,4 @@
-import type { Html } from '@effect/ui/html';
+import type { Html } from 'effect/ui/html';
 import type { IconNode } from 'lucide';
 
 export function icon<Msg>(h: Html.H<Msg>, nodes: IconNode, { size = 24, fill = 'none', label }: {

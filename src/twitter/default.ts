@@ -1,4 +1,4 @@
-import { Component } from '@effect/ui';
+import { Component } from 'effect/ui';
 import profile from './profile.json' with { type: 'json' };
 import type { VariantDefinition } from './variant';
 

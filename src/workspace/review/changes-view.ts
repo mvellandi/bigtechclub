@@ -1,5 +1,5 @@
-import type { Html } from '@effect/ui/html';
-import { Button } from '@effect/ui-kit';
+import type { Html } from 'effect/ui/html';
+import { Button } from 'effect/ui/kit';
 import type { RequestRecord } from './queue/protocol';
 import { appFor, type Board } from './board-state';
 import { Message } from './board-message';

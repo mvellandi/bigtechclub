@@ -44,8 +44,9 @@ interface FrameActivity {
 }
 
 // Lists the work a frame's message log shows as still running: Command runs, Layer builds,
-// and query results that are initial or waiting. A query result is the `result` of the query
-// snapshot that `Mounted` and `QueryChanged` entries carry. Element mount bodies are not listed,
+// and query results waiting for a refresh. Effect UI keeps the settled result under the
+// snapshot's private type key. Initial results are detected through the DOM loading markers.
+// Element mount bodies are not listed,
 // because a mount can run for the whole life of its element, for example to position a popup.
 function frameActivity(): FrameActivity | null {
   const log = window.workspaceBridge?.log;
@@ -53,8 +54,10 @@ function frameActivity(): FrameActivity | null {
   const open = new Map<string, string>();
   const runKey = (issued: { readonly seq: number; readonly index: number }) => `run ${issued.seq}:${issued.index}`;
   const pending = (snapshot: unknown) => {
-    const result = (snapshot as { readonly result?: { readonly _tag?: string; readonly waiting?: boolean } } | undefined)?.result;
-    return result?._tag === 'Initial' || result?.waiting === true;
+    const data = (snapshot as {
+      readonly '~effect/ui/Query/Snapshot'?: { readonly result?: { readonly waiting: boolean } };
+    } | undefined)?.['~effect/ui/Query/Snapshot'];
+    return data?.result?.waiting === true;
   };
   const entries = log.entries();
   for (const entry of entries) {
@@ -78,7 +81,7 @@ function frameActivity(): FrameActivity | null {
         open.delete(`layer ${entry.instance}`);
         break;
       case 'Mounted':
-        for (const [name, snapshot] of Object.entries((entry as { readonly queries?: Record<string, unknown> }).queries ?? {})) {
+        for (const [name, snapshot] of Object.entries(entry.queries ?? {})) {
           if (pending(snapshot)) open.set(`query ${entry.instance} ${name}`, `${entry.path} query ${name}`);
         }
         break;
@@ -94,30 +97,34 @@ function frameActivity(): FrameActivity | null {
   return { last: entries.at(-1)?.seq ?? 0, open: [...open.values()] };
 }
 
-// Describes what the page shows while it loads, for builds without the message log in the review
-// bridge, such as commits from before the Effect UI migration.
+// Initial query results have no settled snapshot. Look for each app's loading state in the DOM.
 function domActivity() {
+  const loading = document.querySelectorAll('.loading-grid, .rr-loading, [aria-busy="true"]').length
+    + Array.from(document.querySelectorAll('[role="status"]')).filter(node => /^Loading\b/.test(node.textContent.trim())).length;
   return {
-    loading: document.querySelectorAll('.loading-grid, [aria-busy="true"]').length,
+    loading,
     size: document.body?.innerHTML.length ?? 0,
   };
 }
 
-// Waits until every frame's message log shows no running work and no new entries for 150 ms.
+// Waits until no frame shows loading and the message log has no running work or new entries for 150 ms.
 // When no frame has the log, it waits until no loading marker is visible and the DOM is unchanged for 300 ms.
 export async function waitForSettled(page: Page) {
   let previous = '';
   let quietSince = Date.now();
   await expect.poll(async () => {
-    const activity = await Promise.all(page.frames().map(frame => frame.evaluate(frameActivity).catch(() => null)));
+    const frames = page.frames();
+    const [activity, dom] = await Promise.all([
+      Promise.all(frames.map(frame => frame.evaluate(frameActivity).catch(() => null))),
+      Promise.all(frames.map(frame => frame.evaluate(domActivity).catch(() => null))),
+    ]);
+    const loading = dom.some(item => item && item.loading > 0);
     if (activity.every(item => item === null)) {
-      const dom = await Promise.all(page.frames().map(frame => frame.evaluate(domActivity).catch(() => null)));
       const key = dom.map(item => item?.size ?? '-').join(',');
       if (key !== previous) {
         previous = key;
         quietSince = Date.now();
       }
-      const loading = dom.reduce((total, item) => total + (item?.loading ?? 0), 0);
       return loading ? ['loading marker visible'] : Date.now() - quietSince >= 300 ? [] : ['DOM not quiet'];
     }
     const open = activity.flatMap(item => item?.open ?? []);
@@ -126,7 +133,7 @@ export async function waitForSettled(page: Page) {
       previous = key;
       quietSince = Date.now();
     }
-    return open.length ? open : Date.now() - quietSince >= 150 ? [] : ['log not quiet'];
+    return open.length ? open : loading ? ['loading marker visible'] : Date.now() - quietSince >= 150 ? [] : ['log not quiet'];
   }, { message: 'Page work still running', intervals: [50], timeout: 10_000 }).toEqual([]);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }

@@ -1,4 +1,4 @@
-import { Html } from '@effect/ui/html';
+import { Html } from 'effect/ui/html';
 import { Schema } from 'effect';
 import { clubRoute } from '../club-web/route-definitions';
 import { Chapter } from '../data/domain';

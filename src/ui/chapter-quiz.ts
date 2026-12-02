@@ -1,5 +1,5 @@
-import { Component, UiSchema } from '@effect/ui';
-import { Html, HtmlCommand } from '@effect/ui/html';
+import { Component, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand } from 'effect/ui/html';
 import { Schema } from 'effect';
 import { RotateCcw } from 'lucide';
 import { Quiz } from '../data/domain';

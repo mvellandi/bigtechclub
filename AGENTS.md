@@ -37,7 +37,7 @@ State assumptions, constraints, risks, and expected results explicitly.
 2. Use Effect UI components for rendering and routing. Use Effect UI Kit for standard controls.
 3. Keep a mounted root and its router in the same Effect scope when an application has routes. Dispose the scope during Vite hot updates.
 4. Declare the supported shared routes in each Club Web variant manifest. Use the same definitions for navigation and review comparison.
-5. Read `node_modules/@effect/ui/AGENTS.md`, `node_modules/@effect/ui/README.md`, and the relevant API source before adding a component or effect. Consult `node_modules/@effect/ui-kit/src/` for control examples.
-6. Keep `@effect/ui`, `@effect/ui-kit`, and `@effect/ui-devtools` on the same immutable snapshot. Repeat the runtime and browser checks when changing the snapshot.
+5. Read `node_modules/effect/AGENTS.md`, `node_modules/effect/README.md`, and the relevant source in `node_modules/effect/src/ui/` before adding a component or effect. Consult `node_modules/effect/src/ui/kit/` for control examples.
+6. Pin `effect`, `@effect/platform-node`, `@effect/vitest`, and `@effect/ui-devtools` to the same release. Repeat the runtime and browser checks when changing that release.
 7. Keep React Email within the Vite email export under `src/email`.
 8. Test component behavior with `Story`, `Scene`, and `Play` tests under `tests/unit/`. Keep Playwright for real-browser appearance, focus, and layout.

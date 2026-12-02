@@ -1,5 +1,5 @@
-import { Command, Component, Query, UiSchema } from '@effect/ui';
-import { BrowserHost, Html } from '@effect/ui/html';
+import { Command, Component, Query, UiSchema } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { Effect, Layer, Schema } from 'effect';
 import { applicationRoot, launchApplication } from '../ui/mount';
 import { defaultVariant } from './default';

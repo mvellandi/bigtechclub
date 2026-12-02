@@ -1,5 +1,5 @@
-import { Command, Component, Head, Router, UiSchema } from '@effect/ui';
-import { Html } from '@effect/ui/html';
+import { Command, Component, Head, Router, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
 import { Effect, Schema } from 'effect';
 import { ArrowUpRight, BookOpen, MapPin, Users } from 'lucide';
 import { clubRoute } from '../club-web/route-definitions';

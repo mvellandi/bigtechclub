@@ -1,7 +1,7 @@
-import { MessageLog } from '@effect/ui';
+import { MessageLog } from 'effect/ui';
 import { DevTools } from '@effect/ui-devtools';
-import { BrowserHost } from '@effect/ui/html';
-import { Context, Effect, Layer } from 'effect';
+import { BrowserHost } from 'effect/ui/html';
+import { Layer } from 'effect';
 
 // The workspace bridge. In development, src/ui/mount.ts provides this layer to every application root.
 // It keeps the page's message log entries, sends them to Effect UI DevTools, and exposes
@@ -89,20 +89,10 @@ const reviewControllables: BrowserHost.Controllables = {
 // and register each root with both, so the review board and DevTools see the same roots.
 // BrowserHost.instanceAt needs the instance numbers allocated by MessageLog.
 // Review board preview frames also send their sessions to the DevTools server. The board hides their launchers.
-export const workspaceBridgeLayer = Layer.effectContext(Effect.gen(function* () {
-  const devTools = yield* Layer.build(DevTools.layer({ position: 'BottomLeft' }));
-  const devToolsControllables = Context.get(devTools, BrowserHost.Controllables);
-  const controllables: BrowserHost.Controllables = {
-    register(root) {
-      const unregisterReview = reviewControllables.register(root);
-      const unregisterDevTools = devToolsControllables.register(root);
-      return () => {
-        unregisterDevTools();
-        unregisterReview();
-      };
-    },
-  };
-  return Context.merge(devTools, Context.make(BrowserHost.Controllables, controllables)).pipe(
-    Context.add(MessageLog.MessageLog, MessageLog.fanoutAll([log, Context.get(devTools, MessageLog.MessageLog)])),
-  );
-}));
+export const workspaceBridgeLayer = MessageLog.fanout([
+  Layer.merge(
+    Layer.succeed(MessageLog.MessageLog, log),
+    Layer.succeed(BrowserHost.Controllables, reviewControllables),
+  ),
+  DevTools.layer({ position: 'BottomLeft' }),
+]);

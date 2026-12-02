@@ -1,5 +1,5 @@
-import { Component, Head, Router, UiSchema } from '@effect/ui';
-import { Html, HtmlCommand } from '@effect/ui/html';
+import { Component, Head, Router, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand } from 'effect/ui/html';
 import { Schema } from 'effect';
 import { buttonClass, buttonLink, emptyState, loadingGrid } from '../ui/page';
 import { clubRoute as routes } from './route-definitions';

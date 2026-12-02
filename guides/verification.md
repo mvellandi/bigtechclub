@@ -5,7 +5,7 @@ This document describes how the UX workspace verifies appearance and behavior. `
 Terms:
 
 - **Message log**: the Effect UI `MessageLog` service. Each component instance records entries to it, such as `Update`, `CommandStarted`, `CommandEnded`, `Failed`, and `LayerFailed`.
-- **Settled**: no Command run, Layer build, or initial or waiting query result is open, and the log is quiet.
+- **Settled** means the page shows no loading marker, the log shows no Command run, Layer build, or waiting query result, and the log is quiet.
 - **Baseline**: the screenshots of a reference git ref that a visual comparison uses.
 
 ## Layout
@@ -41,7 +41,7 @@ Terms:
 
 1. In development, `src/workspace/bridge.dev.ts` keeps the last 2,000 message log entries of each page in `window.workspaceBridge.log`. It also sends them to Effect UI DevTools. Production builds keep the default no-op log.
 2. The `test` function in `tests/support/browser.ts` fails a browser test when any frame's log holds a `Failed` or `LayerFailed` entry.
-3. `waitForSettled(page)` waits until every frame is settled. For builds without the message log, it waits until no `.loading-grid` or `[aria-busy="true"]` element exists and the DOM is unchanged for 300 ms.
+3. `waitForSettled(page)` checks the message log and the DOM in each frame. It detects initial loads through `.loading-grid`, `.rr-loading`, `[aria-busy="true"]`, and status text that starts with “Loading”. For builds without the message log, it also waits for the DOM to stay unchanged for 300 ms.
 4. During `vite dev`, the DevTools MCP server runs at `http://127.0.0.1:4774/mcp`, and `.mcp.json` registers it. Each top-level page and each review board frame is one session. If the port is taken, Vite continues without the server.
 
 ## Visual comparison
@@ -54,8 +54,8 @@ Terms:
 
 ## Constraints and risks
 
-- Effect UI and its DevTools are experimental snapshots. Keep `@effect/ui`, `@effect/ui-kit`, and `@effect/ui-devtools` on the same snapshot.
-- The settled signal reads the `result` field of query snapshots in the log. The review board's recorded state uses the Wire entry format and `Story.fromLog`. These are not stable APIs. Check them when the Effect UI snapshot changes.
+- Effect UI (`effect/ui`), its kit (`effect/ui/kit`), and `@effect/ui-devtools` are experimental. Pin the packages listed in `AGENTS.md` to the same release.
+- The settled check reads the waiting flag under the private type key of query snapshots in the log. The review board uses the Wire entry format and `Story.fromLog` from `effect/ui/testing`. Check these unstable APIs when the Effect release changes.
 - Keep test assertions on entry `_tag`, Message `_tag`, and Model fields, not on full entries.
 - `@effect/tsgo` is before version 1.0. Its diagnostics can change between versions.
 - Screenshots use Chromium on one machine. Fonts render differently on other machines and browsers, so create the baseline and the comparison on the same machine.

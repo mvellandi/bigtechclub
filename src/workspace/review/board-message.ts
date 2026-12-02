@@ -1,4 +1,4 @@
-import { UiSchema } from '@effect/ui';
+import { UiSchema } from 'effect/ui';
 import { Schema } from 'effect';
 import { Width } from './board-state';
 import { Change, Scope } from './change-set';

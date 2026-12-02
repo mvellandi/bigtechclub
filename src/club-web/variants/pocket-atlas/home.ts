@@ -1,5 +1,5 @@
-import { Command, Component, Head, UiSchema } from '@effect/ui';
-import { Html } from '@effect/ui/html';
+import { Command, Component, Head, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
 import { Effect, Schema } from 'effect';
 import { ArrowRight, BookOpen, CalendarDays, HeartHandshake, Radio, Users } from 'lucide';
 import { GetHome } from '../../../data/club-fixtures';

@@ -1,4 +1,4 @@
-import { Command } from '@effect/ui';
+import { Command } from 'effect/ui';
 import { Effect, Schema } from 'effect';
 import { Message } from '../board-message';
 import { loadChanges, saveChanges, type Change } from '../change-set';

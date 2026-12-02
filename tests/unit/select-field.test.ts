@@ -1,6 +1,6 @@
-import { Select } from '@effect/ui-kit';
-import { HtmlLocator, HtmlScene } from '@effect/ui/html/testing';
-import { Story } from '@effect/ui/testing';
+import { Select } from 'effect/ui/kit';
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
+import { Story } from 'effect/ui/testing';
 import { assert, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { SelectField } from '../../src/ui/select-field';

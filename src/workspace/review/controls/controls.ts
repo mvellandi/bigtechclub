@@ -1,9 +1,9 @@
 // Icon-first inspector controls. Each control shows its function with an icon, names it for assistive
 // technology with aria-label, and shows the same name in a tooltip. Values come from the selection's
 // computed styles and the recorded changes. Edits send PropertyChanged or StylesChanged.
-import type { View } from '@effect/ui';
-import { Html } from '@effect/ui/html';
-import { NumberField, ToggleGroup, Tooltip } from '@effect/ui-kit';
+import type { View } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { NumberField, ToggleGroup, Tooltip } from 'effect/ui/kit';
 import { Minus, Plus, RotateCcw, type IconNode } from 'lucide';
 import { icon } from '../../../ui/icon';
 import { findChange, type Board, type Selected } from '../board-state';

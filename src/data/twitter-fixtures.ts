@@ -1,4 +1,4 @@
-import { Query } from '@effect/ui';
+import { Query } from 'effect/ui';
 import { Context, Effect, Layer } from 'effect';
 import { FixtureError, Profile, decodeFixture } from './domain';
 

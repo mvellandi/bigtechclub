@@ -1,5 +1,5 @@
-import { Head } from '@effect/ui';
-import { Html } from '@effect/ui/html';
+import { Head } from 'effect/ui';
+import { Html } from 'effect/ui/html';
 import { Schema } from 'effect';
 import { ArrowUpRight, BookOpen, Users } from 'lucide';
 import { icon } from '../../../ui/icon';

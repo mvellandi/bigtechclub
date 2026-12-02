@@ -1,4 +1,4 @@
-import { Component } from '@effect/ui';
+import { Component } from 'effect/ui';
 import type { VariantDefinition } from '../../variant';
 import inProgress from './session-in-progress.json' with { type: 'json' };
 import recap from './session-recap.json' with { type: 'json' };

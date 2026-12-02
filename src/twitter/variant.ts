@@ -1,4 +1,4 @@
-import type { Component } from '@effect/ui';
+import type { Component } from 'effect/ui';
 import type { Profile } from '../data/domain';
 
 export interface VariantPreview {

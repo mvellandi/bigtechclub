@@ -1,4 +1,4 @@
-import { Query } from '@effect/ui';
+import { Query } from 'effect/ui';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { Book, ClubFixtures, FixtureError, Member, Program, decodeFixture } from './domain';
 import book from './fixtures/book.json';

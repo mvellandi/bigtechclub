@@ -1,5 +1,5 @@
-import { Router } from '@effect/ui';
-import { BrowserHost, BrowserRouter } from '@effect/ui/html';
+import { Router } from 'effect/ui';
+import { BrowserHost, BrowserRouter } from 'effect/ui/html';
 import { Effect, Layer } from 'effect';
 import { clubFixtureLayer, clubQueries } from '../data/club-fixtures';
 import { applicationRoot, launchApplication } from '../ui/mount';

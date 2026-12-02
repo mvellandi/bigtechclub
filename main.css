@@ -223,6 +223,7 @@ main { flex: 1; padding-block: clamp(2.25rem, 5vw, 5rem) var(--space-section); }
 .select-content { z-index: 60; min-width: var(--anchor-width); max-height: var(--available-height, 18rem); overflow: auto; padding: 0.35rem; border: var(--border-width) solid var(--border); border-radius: var(--control-radius); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--component-shadow); }
 .select-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.55rem 0.65rem; border-radius: var(--radius-sm); cursor: default; font-size: 0.85rem; }
 .select-item[data-highlighted] { background: var(--secondary); }
+.select-item:focus { outline: 2px solid var(--ring); outline-offset: 4px; }
 .select-item[data-selected] { color: var(--primary); font-weight: 700; }
 .select-item svg { width: 0.95rem; }
 .results-meta { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block: 1.5rem; }

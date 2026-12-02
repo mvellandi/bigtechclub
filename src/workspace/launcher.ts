@@ -1,5 +1,5 @@
-import { Head } from '@effect/ui';
-import { BrowserHost, Html } from '@effect/ui/html';
+import { Head } from 'effect/ui';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { Schema } from 'effect';
 import { applicationRoot, launchApplication } from '../ui/mount';
 import { experiences } from './experiences.dev';

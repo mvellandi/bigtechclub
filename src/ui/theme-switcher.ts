@@ -1,5 +1,5 @@
-import { Command, Component, UiSchema } from '@effect/ui';
-import { Html, HtmlSubscription } from '@effect/ui/html';
+import { Command, Component, UiSchema } from 'effect/ui';
+import { Html, HtmlSubscription } from 'effect/ui/html';
 import { Effect, Schema } from 'effect';
 import { Monitor, Moon, Sun } from 'lucide';
 import { icon } from './icon';

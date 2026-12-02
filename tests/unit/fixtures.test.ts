@@ -1,6 +1,6 @@
 import { expect, it } from '@effect/vitest';
-import { Query } from '@effect/ui';
-import { TestQuery } from '@effect/ui/testing';
+import { Query } from 'effect/ui';
+import { TestQuery } from 'effect/ui/testing';
 import { Effect, Exit, Fiber, Layer } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ClubData, clubFixtureLayer, clubQueries, GetBook, GetMember } from '../../src/data/club-fixtures';

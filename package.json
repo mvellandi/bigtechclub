@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "dev": "vite",
@@ -20,10 +20,10 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@effect/platform-node": "4.1.6",
+    "@effect/platform-node": "4.2.0",
     "@effect/tsgo": "0.68.1",
-    "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@6679263",
-    "@effect/vitest": "4.1.6",
+    "@effect/ui-devtools": "4.2.0",
+    "@effect/vitest": "4.2.0",
     "@playwright/test": "^1.65.1",
     "@types/pngjs": "6.0.5",
     "@types/react": "^19.3.0",
@@ -38,10 +38,8 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@6679263",
-    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@6679263",
     "@tailwindcss/vite": "^4.3.5",
-    "effect": "4.1.6",
+    "effect": "4.2.0",
     "lucide": "1.84.0",
     "tailwindcss": "^4.3.5"
   }

@@ -1,5 +1,5 @@
-import { Command, Component, Head, Router, UiSchema } from '@effect/ui';
-import { Html, HtmlCommand } from '@effect/ui/html';
+import { Command, Component, Head, Router, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand } from 'effect/ui/html';
 import { Effect, Schema } from 'effect';
 import { BookOpen } from 'lucide';
 import { GetBook } from '../../../data/club-fixtures';

@@ -1,7 +1,7 @@
-import { Router } from '@effect/ui';
-import { Html } from '@effect/ui/html';
-import { HtmlLocator, HtmlPlay } from '@effect/ui/html/testing';
-import { TestHost } from '@effect/ui/testing';
+import { Router } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
+import { TestHost } from 'effect/ui/testing';
 import { assert, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { TestClock } from 'effect/testing';

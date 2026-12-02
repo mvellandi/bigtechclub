@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
-import { Story } from '@effect/ui/testing';
+import { Story } from 'effect/ui/testing';
 import { type FrameLocator, type Page } from '@playwright/test';
 import type { Operation, QueueView, RequestRecord } from '../../src/workspace/review/queue/protocol';
 import { MemberCard } from '../../src/ui/content';

@@ -1,7 +1,7 @@
 // The layered inspector is a design exercise. It starts from an empty panel and adds one section per
 // layer. Select a layer with the board URL parameter `layer`. The sections use icon-first controls
 // from ../../controls/controls.ts and show only the sections that apply to the selected element.
-import { Html } from '@effect/ui/html';
+import { Html } from 'effect/ui/html';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ALargeSmall, ArrowDown, ArrowRight, ArrowUpDown,
   BetweenHorizontalStart, BetweenVerticalStart, Bold, Boxes, Droplet, FoldHorizontal, FoldVertical, LayoutGrid,
