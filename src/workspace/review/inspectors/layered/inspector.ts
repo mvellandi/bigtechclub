@@ -44,6 +44,7 @@ function targetLayer(c: Ctx, variantName: string) {
         type: 'button', 'aria-current': crumb.selector === selectedSelector ? 'true' : undefined,
       }).on('click', Message.ChoseAncestor({ selector: crumb.selector })).children(crumb.label)),
     ),
+    componentState(c),
     h.div.class('row').children(
       identity.reviewKey && iconChoices(c, {
         id: 'instances', label: 'Elements', value: scope.instances,
@@ -64,6 +65,16 @@ function targetLayer(c: Ctx, variantName: string) {
         choose: value => Message.ScopeChanged({ scope: { ...scope, interaction: Interaction.literals.find(state => state === value) ?? 'base' } }),
       }),
     ),
+  );
+}
+
+/** The component state that shows the element: a declared state, or a warning when none is declared. */
+function componentState(c: Ctx) {
+  const { h, selected } = c;
+  if (selected.action) return h.p.class('component-state').children('Shows in ', h.strong(selected.action.label));
+  if (!selected.context) return null;
+  return h.p.class('component-state missing').attr('role', 'note').children(
+    `Shows in the ${selected.context.tab} tab of ${selected.context.list}. No declared state opens it, so an agent cannot reproduce a change here.`,
   );
 }
 

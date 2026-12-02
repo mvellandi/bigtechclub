@@ -9,7 +9,7 @@ const change = (interaction: Change['scope']['interaction'], after: string): Cha
     reviewId: null, reviewKey: null, anchor: 'main', path: 'div > a.button', label: 'main › a.button',
     selector: 'main > div > a.button', text: 'Explore the landscape', source: null, state: null,
   },
-  scope: { instances: 'one', media: '', interaction },
+  scope: { instances: 'one', media: '', interaction }, action: null,
   style: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after }, note: null,
 });
 
@@ -37,4 +37,9 @@ test('focus and pressed drafts style keyboard focus and the active state', () =>
     'main > div > a.button:focus-visible, main > div > a.button[data-review-force-focus] { background-color: green !important; }',
     'main > div > a.button:active, main > div > a.button[data-review-force-active] { background-color: blue !important; }',
   ]);
+});
+
+test('a change recorded before component states decodes without an action', () => {
+  const { action: _action, ...rest } = change('base', 'red');
+  expect(Schema.decodeUnknownSync(Change)(rest).action).toBeNull();
 });

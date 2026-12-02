@@ -127,11 +127,17 @@ test('selection reads the normal state of an element with hover styles', async (
 });
 
 const explore = (page: Page) => frame(page, 'Pocket Atlas').getByRole('link', { name: 'Explore the landscape' });
-const stillPreview = (page: Page, css = '') => frame(page, 'Pocket Atlas').locator('body').evaluate((body, extra) => {
-  const style = body.ownerDocument.createElement('style');
-  style.textContent = `*, *::before, *::after { transition: none !important; } ${extra}`;
-  body.ownerDocument.head.append(style);
-}, css);
+// Adds test CSS to the loaded Pocket Atlas preview. Wait for the page first, so a late load cannot drop the CSS.
+async function stillPreview(page: Page, css = '') {
+  await waitForSettled(page);
+  await explore(page).waitFor();
+  await frame(page, 'Pocket Atlas').locator('body').evaluate((body, extra) => {
+    const style = body.ownerDocument.createElement('style');
+    style.id = 'test-still';
+    style.textContent = `*, *::before, *::after { transition: none !important; } ${extra}`;
+    body.ownerDocument.head.append(style);
+  }, css);
+}
 
 async function selectExplore(page: Page) {
   await page.getByRole('button', { name: 'Select element' }).click();

@@ -4,6 +4,7 @@ import { Story } from 'effect/ui/testing';
 import { type FrameLocator, type Page } from '@playwright/test';
 import type { Operation, QueueView, RequestRecord } from '../../src/workspace/review/queue/protocol';
 import { MemberCard } from '../../src/ui/content';
+import { programActions } from '../../src/club-web/state-actions';
 import { expect, test, waitForSettled } from '../support/browser';
 
 const board = '/review/?variants=pocket-atlas,field-quest&width=390';
@@ -719,4 +720,103 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
   await expect(fill.getByLabel('Fill color')).toHaveValue('#ffffff');
   await expect.poll(background).toBe('rgb(255, 255, 255)');
   queueCli(baseURL!, 'withdraw', { ref });
+});
+
+test('an element in the Archive tab records its declared state, reopens it, and reports a missing tab', async ({ page, baseURL }) => {
+  await page.goto(board + '&path=/live&inspector=layered&layer=6');
+  const atlas = frame(page, 'Pocket Atlas');
+  const tabs = atlas.getByRole('tablist', { name: 'Program states' });
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const shownIn = inspector.locator('.component-state');
+  const archiveHeading = atlas.getByRole('heading', { name: 'Session archive' });
+  const pick = async (target: ReturnType<FrameLocator['getByRole']>) => {
+    await page.getByRole('button', { name: 'Select element' }).click();
+    await target.click({ force: true });
+    await waitForSettled(page);
+  };
+
+  // Mouse: the reviewer opens Archive in the preview, then selects an element in its panel.
+  await tabs.getByRole('tab', { name: 'Archive' }).click();
+  await waitForSettled(page);
+  await pick(archiveHeading);
+  await expect(shownIn).toHaveText('Shows in Archive tab');
+  // The page heading outside the tabs shows without a component state.
+  await pick(atlas.getByRole('heading', { level: 1 }));
+  await expect(shownIn).toHaveCount(0);
+
+  // Keyboard: return to Live, select in its panel, then open Archive again.
+  await tabs.getByRole('tab', { name: 'Archive' }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
+  await waitForSettled(page);
+  await expect(tabs.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+  await pick(atlas.getByRole('heading', { name: 'Chat' }));
+  await expect(shownIn).toHaveText('Shows in Live tab');
+  await tabs.getByRole('tab', { name: 'Live' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await waitForSettled(page);
+  await pick(archiveHeading);
+  await expect(shownIn).toHaveText('Shows in Archive tab');
+
+  await inspector.getByLabel('Text color').fill('#ff0000');
+  await waitForSettled(page);
+  const color = () => archiveHeading.evaluate(node => getComputedStyle(node).color);
+  await expect.poll(color).toBe('rgb(255, 0, 0)');
+  const drafts = page.getByRole('region', { name: 'Pocket Atlas changes' });
+  await expect(drafts.locator('li')).toHaveCount(1);
+  await expect(drafts.locator('li')).toContainText('Archive tab');
+
+  await drafts.locator('summary').click();
+  await drafts.getByRole('button', { name: 'Submit change set' }).click();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText('queued');
+  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.variant === 'pocket-atlas')!;
+  expect(request.submission.changes[0].action).toEqual(programActions[2]);
+  const ref = { id: request.id, revision: request.revision };
+  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
+  queueCli(baseURL!, 'report', { ref, token, report: { status: 'blocked', reason: 'Reopen test.' } });
+
+  // A new board session starts on the Live tab. Opening the change opens Archive before it selects the heading.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await waitForSettled(page);
+  await expect(tabs.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+  const blocked = page.getByRole('region', { name: 'Pocket Atlas requests' }).locator('details.request').filter({ hasText: 'blocked' });
+  await blocked.locator('summary').click();
+  await blocked.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await waitForSettled(page);
+  if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
+  await drafts.locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
+  await waitForSettled(page);
+  await expect(tabs.getByRole('tab', { name: 'Archive' })).toHaveAttribute('aria-selected', 'true');
+  await expect(shownIn).toHaveText('Shows in Archive tab');
+  await expect.poll(color).toBe('rgb(255, 0, 0)');
+  queueCli(baseURL!, 'withdraw', { ref });
+
+  // A change whose tab is gone fails with a message instead of selecting a hidden element.
+  await page.evaluate(() => {
+    const [change] = JSON.parse(localStorage.getItem('review-board:changes')!);
+    change.action = { ...change.action, label: 'Gone tab', step: { ...change.action.step, tab: 'Gone' } };
+    localStorage.setItem('review-board:changes', JSON.stringify([change]));
+  });
+  await page.reload();
+  await waitForSettled(page);
+  if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
+  await drafts.locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
+    .toHaveText('The Gone tab of this change could not be opened. The page may have changed.', { timeout: 10_000 });
+  await expect(shownIn).toHaveCount(0);
+});
+
+test('an agent can repeat a declared state step on the plain preview with accessible roles', async ({ page }) => {
+  await page.goto('/club-web/#/live');
+  const { step } = programActions.find(action => action.id === 'program.archive')!;
+  const tab = page.getByRole('tablist', { name: step.list }).getByRole('tab', { name: step.tab });
+  await tab.click();
+  await waitForSettled(page);
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: step.tab }).getByRole('heading', { name: 'Session archive' })).toBeVisible();
 });

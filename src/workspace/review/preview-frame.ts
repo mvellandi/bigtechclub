@@ -3,6 +3,8 @@ import { Html } from 'effect/ui/html';
 import { Effect, Queue, Schema, Stream } from 'effect';
 import { ForcedStateSchema, Identity, Source, State, Theme, Viewport, forceAttribute } from './change-set';
 import { availableStates, ensureStateTwins, setState } from './state-twins';
+import { startStep, stateOf, stepDone } from './state-steps';
+import { StateAction, StateStep } from '../manifest';
 import { editableProperties } from './properties';
 import { readReviewCommit } from './queue/client';
 import { Commit } from './queue/protocol';
@@ -41,8 +43,14 @@ export const Selection = Schema.Struct({
   textual: Schema.Boolean,
   parent: Schema.NullOr(Schema.Struct({ display: Schema.String, direction: Schema.String })),
   crumbs: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String })),
+  /** The component state that shows the element, found through accessible roles, or null. */
+  context: Schema.NullOr(StateStep),
 });
-const Request = Schema.Struct({ selector: Schema.String, token: Schema.Int, scroll: Schema.Boolean });
+const Request = Schema.Struct({
+  selector: Schema.String, token: Schema.Int, scroll: Schema.Boolean,
+  /** The component state to open before the element is selected. */
+  action: Schema.NullOr(StateAction),
+});
 export const FrameConfig = Schema.Struct({
   path: Schema.NullOr(Schema.String),
   css: Schema.String,
@@ -57,6 +65,7 @@ export const FrameEvent = UiSchema.TaggedEnum({
   MissingChanged: { missing: Schema.Boolean },
   Selected: { selection: Selection, requestToken: Schema.NullOr(Schema.Int) },
   SelectionMissing: { requestToken: Schema.Int },
+  ActionMissing: { requestToken: Schema.Int, label: Schema.String },
 });
 
 function upsertStyle(doc: Document, id: string, css: string) {
@@ -138,6 +147,7 @@ function selectionOf(element: Element): typeof Selection.Type {
     textual: [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()),
     parent,
     crumbs: ancestry(element).map(node => ({ selector: selectorFor(identify(node), 'one'), label: describe(node) })),
+    context: stateOf(element),
   };
 }
 
@@ -158,6 +168,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     let sentPath: string | null = null;
     let missing: boolean | undefined;
     let observedRequest: number | undefined;
+    let startedRequest: number | undefined;
     let deadline = 0;
     let timer: number | undefined;
     upsertStyle(doc, 'review-board', frameStyle);
@@ -194,7 +205,12 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
         observedRequest = request.token;
         deadline = performance.now() + 5000;
       }
-      const node = pathOf(win) === config.path ? doc.querySelector(request.selector) : null;
+      const onPath = pathOf(win) === config.path;
+      // Open the recorded component state first. A hidden panel can hold a matching element.
+      const action = request.action;
+      if (action && onPath && startedRequest !== request.token && startStep(doc, action.step)) startedRequest = request.token;
+      const ready = !action || (startedRequest === request.token && stepDone(doc, action.step));
+      const node = onPath && ready ? doc.querySelector(request.selector) : null;
       if (node) {
         finishedRequest = request.token;
         if (request.scroll) node.scrollIntoView({ block: 'center' });
@@ -203,7 +219,9 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
         timer = window.setTimeout(requestSelection, 100);
       } else {
         finishedRequest = request.token;
-        emit(FrameEvent.SelectionMissing({ requestToken: request.token }));
+        emit(action && !ready
+          ? FrameEvent.ActionMissing({ requestToken: request.token, label: action.label })
+          : FrameEvent.SelectionMissing({ requestToken: request.token }));
       }
     };
 

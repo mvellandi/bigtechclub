@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { experiences } from '../experiences.dev';
-import type { PreviewGroup } from '../manifest';
+import { StateAction, type PreviewGroup, type StateStep } from '../manifest';
 import { Change, Scope } from './change-set';
 import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
@@ -47,6 +47,7 @@ const SelectionRequest = Schema.Struct({
   token: Schema.Int,
   scroll: Schema.Boolean,
   scope: Schema.NullOr(Scope),
+  action: Schema.NullOr(StateAction),
 });
 export const Board = Schema.Struct({
   ...locationFields,
@@ -54,7 +55,8 @@ export const Board = Schema.Struct({
   lastShared: Schema.String,
   missing: Schema.Array(Schema.String),
   picking: Schema.Boolean,
-  selected: Schema.NullOr(Schema.Struct({ ...Selection.fields, variant: Schema.String })),
+  /** `action` is the declared state that matches the selection's context, or null. */
+  selected: Schema.NullOr(Schema.Struct({ ...Selection.fields, variant: Schema.String, action: Schema.NullOr(StateAction) })),
   scope: Scope,
   changes: Schema.Array(Change),
   showChanges: Schema.Boolean,
@@ -126,12 +128,19 @@ export function valuesFor(selected: Selected, scope: Scope) {
 /** The interaction states that the inspector offers for the selection: Base, then each styled state. */
 export const interactionsOf = (selected: Selected) => ['base' as const, ...selected.states.map(state => state.interaction)];
 
+/** The variant's declared state whose step equals the context, or null. */
+export function actionFor(app: string, variant: string, context: StateStep | null) {
+  if (!context) return null;
+  const actions = appFor(app).groups.find(group => group.id === variant)?.actions ?? [];
+  return actions.find(action => action.step.list === context.list && action.step.tab === context.tab) ?? null;
+}
+
 export function select(model: Board, variant: string, selection: typeof Selection.Type, scope?: Scope): Board {
   const { identity } = selection;
   const previous = model.changes.filter(change => change.app === model.app && change.variant === variant
     && change.element.anchor === identity.anchor && change.element.path === identity.path
     && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)).at(-1);
-  const selected = { ...selection, variant };
+  const selected = { ...selection, variant, action: actionFor(model.app, variant, selection.context) };
   const chosen = scope ?? previous?.scope ?? defaultScope;
   // Keep the chosen state only when authored rules style it on this element.
   const nextScope = selection.states.some(state => state.interaction === chosen.interaction) ? chosen : { ...chosen, interaction: 'base' as const };

@@ -106,7 +106,7 @@ function updateLocation(model: Board) {
 }
 
 function newChange(model: Board, target: NonNullable<Board['selected']>, change: Pick<Change, 'style' | 'note'>): Change {
-  const { identity, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant } = target;
+  const { identity, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant, action } = target;
   return {
     id: '', updatedAt: '', app: model.app, variant,
     variantName: appFor(model.app).groups.find(group => group.id === variant)?.name ?? variant,
@@ -114,6 +114,7 @@ function newChange(model: Board, target: NonNullable<Board['selected']>, change:
     ...(sourceCommit ? { sourceCommit } : {}),
     element: { ...identity, selector: selectorFor(identity, model.scope.instances), text, source, state },
     scope: model.scope,
+    action,
     ...change,
   };
 }
@@ -216,13 +217,17 @@ const ReviewBoard = Html.component({
           return model.request?.token === event.requestToken
             ? $.evolve({ request: null, status: 'The element of this change is not on the page. The source may have changed.' })
             : model;
+        case 'ActionMissing':
+          return model.request?.token === event.requestToken
+            ? $.evolve({ request: null, status: `The ${event.label} of this change could not be opened. The page may have changed.` })
+            : model;
       }
     },
     ChoseAncestor: ($, { selector }) => {
       if (!$.model.selected) return $.model;
       const token = $.model.requestToken + 1;
       return $.evolve({ selected: null, requestToken: token, request: {
-        variant: $.model.selected.variant, selector, token, scroll: false, scope: null,
+        variant: $.model.selected.variant, selector, token, scroll: false, scope: null, action: null,
       } });
     },
     ClearedSelection: ($) => clearSelection($.model),
@@ -268,7 +273,9 @@ const ReviewBoard = Html.component({
       const token = model.requestToken + 1;
       const next = navigate({
         ...clearSelection(model), variants, width, scenario: change.scenario ?? '',
-        requestToken: token, request: { variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope },
+        requestToken: token, request: {
+          variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope, action: change.action,
+        },
       }, change.path, change.variant);
       return $.set(next).run(updateLocation(next));
     },
@@ -409,6 +416,7 @@ const ReviewBoard = Html.component({
                     MissingChanged: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'MissingChanged' } }),
                     Selected: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Selected' } }),
                     SelectionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'SelectionMissing' } }),
+                    ActionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'ActionMissing' } }),
                   },
                 }),
                 !focused && h.div.class('standby').attrs({ role: 'note', 'aria-label': `${group.name} standby` }).children(

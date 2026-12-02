@@ -1,6 +1,7 @@
 // A change set collects review changes for one variant. A coding agent applies the exported set to source.
 // The handoff record shape was adapted from the Directory Studio trial (BuilderIO agent-native visual-edit handoff, MIT).
 import { Effect, Schema } from 'effect';
+import { StateAction } from '../manifest.ts';
 
 const NullableString = Schema.NullOr(Schema.String);
 
@@ -88,6 +89,8 @@ export const Change = Schema.Struct({
     state: Schema.NullOr(State),
   }),
   scope: Scope,
+  /** The declared component state that shows the element, or null when the element shows without one. */
+  action: Schema.NullOr(StateAction).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   style: Schema.NullOr(Schema.Struct({ property: Schema.String, before: Schema.String, after: Schema.String })),
   note: NullableString,
   updatedAt: Schema.String,
@@ -151,6 +154,7 @@ export function createChangeSet(changes: readonly Change[]) {
       'Find each element with element.selector on the page at "url". element.source gives the Effect UI component name and instance path.',
       'element.state records the owning component instance when the reviewer selected the element: its encoded Model and props, and its message log entries in Wire format. Replay them with Story.fromLog(Component, element.state.entries, { path: element.state.path }) from effect/ui/testing to reach that state, and use it in a Story or Scene test for the change.',
       'While the same review session is open, the Effect UI DevTools MCP server can show that state: call show_entry with element.state.session and element.state.seq, then resume.',
+      'A change with "action" is to an element that shows only in a component state. Repeat action.step before you look for the element: for "SelectTab", activate the tab named action.step.tab in the tab list named action.step.list, and confirm that the tab is selected and its panel is visible. In a Playwright test: page.getByRole("tablist", { name: list }).getByRole("tab", { name: tab }).click(). If the control is missing or the panel does not show, report the request as stale.',
       'Respect the scope. "instances: one" changes only the element with that review key. "instances: all" changes every element of that review ID in this variant. "media" limits the change to those widths.',
       'scope.interaction gives the state that the change styles. "base" is the element with no interaction. "hover" is the element while the pointer is over it: change its :hover rule. "focus" is keyboard focus: change its :focus-visible rule. "pressed" is the element while the pointer presses it: change its :active rule. Keep the values of the other states. "before" is the computed value in that state.',
       'Pages and components can be shared by several variants. Change only this variant: prefer the variant\'s own files and stylesheet. If a shared file must change, keep other variants unchanged.',

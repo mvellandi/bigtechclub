@@ -1,6 +1,8 @@
-import type { ExperienceManifest } from '../workspace/manifest';
+import { Schema } from 'effect';
+import { StateAction, type ExperienceManifest } from '../workspace/manifest';
 import { defaultVariant } from './default';
 import { matchClubRoute } from './route-definitions';
+import { routeActions } from './state-actions';
 import { variants } from './variants.dev';
 
 const href = './club-web/';
@@ -21,6 +23,7 @@ export const clubWebManifest: ExperienceManifest = {
     id: variant.id,
     entry: previewUrl(variant.id, '/'),
     routeAt: (pathname: string) => matchClubRoute(variant.routes, pathname),
+    actions: Schema.decodeUnknownSync(Schema.Array(StateAction))(Object.keys(variant.routes.routes).flatMap(route => routeActions[route] ?? [])),
     links: variant.previews.map(preview => ({
       label: preview.label,
       href: previewUrl(variant.id, preview.path, preview.scenario),

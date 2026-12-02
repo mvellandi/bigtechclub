@@ -8,7 +8,8 @@ import type { RequestRecord } from './queue/protocol';
 
 function instanceScopeText(change: Change) {
   return (change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '')
-    + (change.scope.interaction === 'base' ? '' : ` · ${interactionLabel(change.scope.interaction).toLowerCase()}`);
+    + (change.scope.interaction === 'base' ? '' : ` · ${interactionLabel(change.scope.interaction).toLowerCase()}`)
+    + (change.action ? ` · ${change.action.label}` : '');
 }
 
 const statusLabels: Record<RequestRecord['status'], string> = {

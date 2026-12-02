@@ -65,6 +65,8 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
       h.div(h.dt('Route'), h.dd(routeId ?? '—')),
       h.div(h.dt('Viewport'), h.dd(`${viewport.width} × ${viewport.height}`)),
       h.div(h.dt('Component'), h.dd(source?.component ?? '—', source?.instancePath && h.code(source.instancePath))),
+      h.div(h.dt('Shows in'), h.dd(selected.action?.label
+        ?? (selected.context ? `${selected.context.tab} tab of ${selected.context.list} (no declared state)` : '—'))),
       h.div(h.dt('State'), h.dd(state
         ? [
           `Log entry #${state.seq}`,
