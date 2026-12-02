@@ -283,18 +283,21 @@ const ReviewBoard = Html.component({
     Download: ($, { entries }) => $.run(download.make({ entries })),
     SubmitChanges: ($, { variant }) => {
       if ($.model.queueBusy || !$.model.queue) return $.model;
-      const baseCommit = $.model.queue.commit;
-      const entries = unsubmitted($.model.changes, $.model.queue).filter(change => change.app === $.model.app && change.variant === variant);
+      const { queue } = $.model;
+      const entries = unsubmitted($.model.changes, queue)
+        .filter(change => change.app === $.model.app && (variant === null || change.variant === variant));
       const changes = entries.map(snapshot);
       if (!changes.length) return $.model;
       if (changes.some(change => !change)) {
         return $.evolve({ status: 'A change has no source commit. Select its element again, then submit.' });
       }
       const drafts = changes.filter(change => change !== null);
-      const existing = currentRequest($.model.queue.requests, drafts);
-      return $.evolve({ queueBusy: true, status: 'Submitting request…' }).run(QueueCommand.make({
-        action: { type: 'submit', changes: drafts, baseCommit, existing },
-      }));
+      const sets = [...new Set(drafts.map(change => change.variant))].map(id => {
+        const set = drafts.filter(change => change.variant === id);
+        return { changes: set, existing: currentRequest(queue.requests, set) };
+      });
+      return $.evolve({ queueBusy: true, status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…' })
+        .run(QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }));
     },
     AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: 'authorize', request } })),

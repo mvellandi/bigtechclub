@@ -9,8 +9,9 @@ const Action = Schema.Union([
   Schema.Struct({ type: Schema.Literal('history') }),
   Schema.Struct({ type: Schema.Literal('sync') }),
   Schema.Struct({
-    type: Schema.Literal('submit'), changes: Schema.Array(Draft), baseCommit: Commit,
-    existing: Schema.NullOr(RequestRecord),
+    type: Schema.Literal('submit'), baseCommit: Commit,
+    /** One change set per variant. */
+    sets: Schema.Array(Schema.Struct({ changes: Schema.Array(Draft), existing: Schema.NullOr(RequestRecord) })),
   }),
   Schema.Struct({ type: Schema.Literal('authorize'), request: RequestRecord }),
   Schema.Struct({ type: Schema.Literal('verify'), ref: Reference, commit: Commit }),
@@ -81,17 +82,22 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
       const post = (operation: Parameters<typeof sendQueueOperation>[1]) => sendQueueOperation(window.location.origin, operation, signal);
       let status = '';
       if (action.type === 'submit') {
-        const { changes, baseCommit, existing } = action;
-        const [first] = changes;
-        const same = existing?.submission.baseCommit === baseCommit && existing.submission.changes.length === changes.length &&
-          changes.every(change => existing.submission.changes.some(saved => sameDraft(change, saved)));
-        const submission = same ? existing.submission : await withRetryKey({
-          version: 4, kind: 'review-change-set', authorization: 'reviewer', baseCommit,
-          app: first.app, variant: first.variant, changes,
-          ...(existing ? { replaces: { id: existing.id, revision: existing.revision } } : {}),
-        });
-        const result = decode(RequestRecord, await post({ type: 'submit', submission }));
-        status = (result.revision > 1 ? `Request updated to revision ${result.revision}.` : 'Request submitted.') + ' See Requests below.';
+        const { baseCommit, sets } = action;
+        const results: RequestRecord[] = [];
+        for (const { changes, existing } of sets) {
+          const [first] = changes;
+          const same = existing?.submission.baseCommit === baseCommit && existing.submission.changes.length === changes.length &&
+            changes.every(change => existing.submission.changes.some(saved => sameDraft(change, saved)));
+          const submission = same ? existing.submission : await withRetryKey({
+            version: 4, kind: 'review-change-set', authorization: 'reviewer', baseCommit,
+            app: first.app, variant: first.variant, changes,
+            ...(existing ? { replaces: { id: existing.id, revision: existing.revision } } : {}),
+          });
+          results.push(decode(RequestRecord, await post({ type: 'submit', submission })));
+        }
+        const [result] = results;
+        status = (results.length > 1 ? `${results.length} requests submitted.`
+          : result.revision > 1 ? `Request updated to revision ${result.revision}.` : 'Request submitted.') + ' See Requests below.';
       } else if (action.type === 'authorize') {
         const { id, revision, submission: { key: _key, ...input } } = action.request;
         const submission = await withRetryKey({ ...input, authorization: 'reviewer', replaces: { id, revision } });

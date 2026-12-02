@@ -88,6 +88,9 @@ export function changesView(h: Html.H<Message>, model: Board, openedCommit: stri
       h.input.attr('type', 'checkbox').checked(model.showChanges).on('change', ({ checked }) => Message.ShowChanges({ show: checked })),
       'Show changes in previews',
     ),
+    groups.length > 1 && h.div.class('actions').children(Button(h, {
+      props: { disabled: model.queueBusy || !model.queue }, onPress: Message.SubmitChanges({ variant: null }),
+    }).children(`Submit all (${groups.length} variants)`)),
     groups.length === 0 && h.p.class('hint').children('Edits and notes are saved here per variant, across pages. They stay in this browser until you remove them.'),
     groups.map(group => {
       const changes = entries.filter(change => change.variant === group.id);

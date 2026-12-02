@@ -36,7 +36,8 @@ export const Message = UiSchema.TaggedEnum({
   RemovedVariant: { app: Schema.String, variant: Schema.String },
   Copy: { entries: Schema.Array(Change) },
   Download: { entries: Schema.Array(Change) },
-  SubmitChanges: { variant: Schema.String },
+  /** Submits one variant's changes, or every variant's when `variant` is null. */
+  SubmitChanges: { variant: Schema.NullOr(Schema.String) },
   AuthorizeProposal: { request: RequestRecord },
   QueueChanged: {},
   ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },

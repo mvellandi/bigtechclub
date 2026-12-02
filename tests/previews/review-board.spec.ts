@@ -577,3 +577,25 @@ test('both Field Quest trail links can be selected and submitted as one scope', 
   ]);
   await preview.close();
 });
+
+test('Submit all sends one request per variant and empties Changes', async ({ page, baseURL }) => {
+  await page.goto(board + '&path=/members');
+  const notes = { 'Field Quest': 'Batch note for Field Quest.', 'Pocket Atlas': 'Batch note for Pocket Atlas.' };
+  for (const [variant, note] of Object.entries(notes)) {
+    await selectCard(page, variant);
+    await page.getByLabel('Note').fill(note);
+    await page.getByRole('button', { name: 'Save note' }).click();
+    await waitForSettled(page);
+  }
+  await page.getByRole('button', { name: 'Submit all (2 variants)' }).click();
+  await waitForSettled(page);
+  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
+    .toHaveText('2 requests submitted. See Requests below.');
+  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toBeHidden();
+  await expect(page.getByRole('region', { name: fieldRequests })).toContainText(notes['Field Quest']);
+  await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText(notes['Pocket Atlas']);
+  const queued = queueCli<RequestRecord[]>(baseURL!, 'list').filter(request =>
+    Object.values(notes).includes(request.submission.changes[0].note ?? ''));
+  expect(queued.map(request => request.submission.variant).sort()).toEqual(['field-quest', 'pocket-atlas']);
+});
