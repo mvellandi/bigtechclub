@@ -17,6 +17,7 @@ export const Message = UiSchema.TaggedEnum({
   StartedPreview: { url: Schema.String },
   WentTo: { path: Schema.String },
   PickingToggled: {},
+  PickingEnded: {},
   InspectorChanged: { inspector: InspectorId, layer: Schema.Int },
   Frame: { variant: Schema.String, event: FrameEvent },
   ChoseAncestor: { selector: Schema.String },

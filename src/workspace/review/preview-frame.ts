@@ -71,6 +71,8 @@ export const FrameEvent = UiSchema.TaggedEnum({
   Selected: { selection: Selection, requestToken: Schema.NullOr(Schema.Int) },
   SelectionMissing: { requestToken: Schema.Int },
   ActionMissing: { requestToken: Schema.Int, label: Schema.String },
+  /** Picking keys pressed inside the preview: Cmd/Ctrl+Shift+C toggles picking, Escape ends it. */
+  PickingKey: { cancel: Schema.Boolean },
 });
 
 function upsertStyle(doc: Document, id: string, css: string) {
@@ -265,6 +267,15 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       requestSelection();
     };
 
+    doc.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && config.picking) {
+        event.preventDefault();
+        emit(FrameEvent.PickingKey({ cancel: true }));
+      } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        emit(FrameEvent.PickingKey({ cancel: false }));
+      }
+    }, { capture: true, signal });
     for (const type of ['pointerdown', 'keydown']) {
       doc.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, signal });
     }

@@ -193,7 +193,15 @@ const ReviewBoard = Html.component({
       QueueCommand.make({ action: { type: 'history' } }));
   },
   head: () => [Head.title('Review board · Big Tech Club')],
-  subscriptions: () => [HtmlSubscription.onCustomEvent(queueChangedEvent, () => Message.QueueChanged())],
+  subscriptions: ({ model }) => [
+    HtmlSubscription.onCustomEvent(queueChangedEvent, () => Message.QueueChanged()),
+    // Cmd+Shift+C (Ctrl+Shift+C) toggles Select element, as in browser developer tools. Escape ends it.
+    HtmlSubscription.shortcuts([
+      { key: 'c', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
+      { key: 'C', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
+      ...(model.picking ? [{ key: 'Escape', whileTyping: true, message: Message.PickingEnded() }] : []),
+    ]),
+  ],
   update: {
     Resized: ($, { width }) => $.evolve({ columnWidth: width }),
     AppChanged: ($, { app }) => {
@@ -225,6 +233,7 @@ const ReviewBoard = Html.component({
       return $.set(next).run(updateLocation(next));
     },
     PickingToggled: ($) => $.evolve({ picking: !$.model.picking }),
+    PickingEnded: ($) => $.evolve({ picking: false }),
     InspectorChanged: ($, { inspector, layer }) => {
       const next = { ...$.model, inspector, layer };
       return $.set(next).run(updateLocation(next));
@@ -251,6 +260,8 @@ const ReviewBoard = Html.component({
           return model.request?.token === event.requestToken
             ? $.evolve({ request: null, status: 'The element of this change is not on the page. The source may have changed.' })
             : model;
+        case 'PickingKey':
+          return $.evolve({ picking: event.cancel ? false : !model.picking });
         case 'ActionMissing':
           return model.request?.token === event.requestToken
             ? $.evolve({ request: null, status: `The ${event.label} of this change could not be opened. The page may have changed.` })
@@ -454,7 +465,10 @@ const ReviewBoard = Html.component({
           h.option.attr('value', '').children('Choose a preview…'),
           startLinks.map(link => h.option.attr('value', link.href).children(link.label)),
         )),
-        h.button.attrs({ type: 'button', 'aria-pressed': picking ? 'true' : 'false' }).on('click', Message.PickingToggled())
+        h.button.attrs({
+          type: 'button', 'aria-pressed': picking ? 'true' : 'false',
+          'aria-keyshortcuts': 'Meta+Shift+C Control+Shift+C', title: 'Select element (⌘⇧C or Ctrl+Shift+C). Escape ends it.',
+        }).on('click', Message.PickingToggled())
           .children(picking ? 'Selecting… click an element' : 'Select element'),
       ),
       h.p.class('board-state').attr('role', 'status').children(
@@ -495,6 +509,7 @@ const ReviewBoard = Html.component({
                     Selected: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Selected' } }),
                     SelectionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'SelectionMissing' } }),
                     ActionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'ActionMissing' } }),
+                    PickingKey: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'PickingKey' } }),
                   },
                 }),
                 !focused && h.div.class('standby').attrs({ role: 'note', 'aria-label': `${group.name} standby` }).children(

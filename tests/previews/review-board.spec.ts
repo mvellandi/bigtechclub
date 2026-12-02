@@ -891,3 +891,21 @@ test('the Text field shows a text draft live in one or all variants, and Save ex
   await expect(details(atlas)).toHaveText(source.atlas!);
   await expect(details(quest)).toHaveText(source.quest!);
 });
+
+test('Cmd/Ctrl+Shift+C toggles Select element, and Escape ends it, on the board and inside a preview', async ({ page }) => {
+  await page.goto(board + '&path=/live');
+  await waitForSettled(page);
+  // The button's name changes while picking, so find it by its shortcut.
+  const button = page.locator('button[aria-keyshortcuts]');
+  await page.keyboard.press('ControlOrMeta+Shift+C');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+
+  // Inside a preview: focus a control in the page, then use the same keys.
+  await frame(page, 'Pocket Atlas').getByRole('tab', { name: tabName('live') }).focus();
+  await page.keyboard.press('ControlOrMeta+Shift+C');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+});
