@@ -47,6 +47,7 @@ function schedule<Msg>(h: Html.H<Msg>, entries: typeof Program.Type.upcoming.pro
 
 export const LivePage = Html.component({
   name: 'LivePage',
+  props: Schema.Struct({ archiveTitle: Schema.optionalKey(Schema.String) }),
   model: Schema.Struct({
     tab: Schema.String,
     recording: Schema.NullOr(Schema.String),
@@ -123,7 +124,7 @@ export const LivePage = Html.component({
           ),
           control.panel({ element: h.div.class('tabs-panel'), value: 'archive' })?.children(
             h.section(
-              h.p.class('eyebrow').children('Past field notes'), h.h2('Session archive'),
+              h.p.class('eyebrow').children('Past field notes'), h.h2(h.props.archiveTitle ?? 'Session archive'),
               recording && DemoPlayer(h, { key: recording.slug, props: { title: recording.title } }),
               h.div.class('archive-list section').children(archive.map(item => h.article.class('archive-item').children(
                 h.div(h.h3(item.title), h.p.class('fine').children(`${item.guest} · ${item.date} · ${item.duration}`)),

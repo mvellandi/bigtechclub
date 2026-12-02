@@ -4,6 +4,7 @@ import { Schema } from 'effect';
 import { buttonClass, buttonLink, emptyState, loadingGrid } from '../ui/page';
 import { clubRoute as routes } from './route-definitions';
 import { siteFooter, SiteHeader } from './site-chrome';
+import { liveArchiveTitle } from './variants/field-quest/copy';
 
 const Book = Component.lazy('BookPage', () => import('../pages/book').then(module => module.BookPage));
 const Directory = Component.lazy('DirectoryPage', () => import('../pages/members').then(module => module.DirectoryPage));
@@ -60,7 +61,7 @@ export const ClubWeb = Html.component({
         case 'printEdition': return Book(h, { key: path, props: { route }, fallback });
         case 'members': return Directory(h, { props: { route }, fallback });
         case 'member': return Member(h, { key: path, props: { route }, fallback });
-        case 'live': return Live(h, { fallback });
+        case 'live': return Live(h, { props: design === 'field-quest' ? { archiveTitle: liveArchiveTitle } : {}, fallback });
         case 'contribute': return Contribute(h, { props: { format: route.search.format ?? 'segment' }, fallback });
         case 'mission': return Mission(h, { fallback });
         case 'notFound': return emptyState(h, 'not-found', 'This trail does not exist', 'Open the book or browse the member directory to continue.', [

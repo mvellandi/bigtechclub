@@ -852,21 +852,21 @@ test('the Text field shows a text draft live in one or all variants, and Save re
   for (const variant of [atlas, quest]) await variant.getByRole('tab', { name: 'Archive' }).click();
   await waitForSettled(page);
   await page.getByRole('button', { name: 'Select element' }).click();
-  await quest.getByRole('heading', { name: 'Session archive' }).click({ force: true });
+  await atlas.getByRole('heading', { name: 'Session archive', exact: true }).click({ force: true });
   await waitForSettled(page);
 
   const text = inspector.getByRole('textbox', { name: 'Text' });
   await expect(text).toHaveValue('Session archive');
-  await text.fill('Session Archive');
+  await text.fill('Past sessions');
   await waitForSettled(page);
+  await expect(heading(atlas)).toHaveText('Past sessions');
   await expect(heading(quest)).toHaveText('Session Archive');
-  await expect(heading(atlas)).toHaveText('Session archive');
 
   // The draft stays when the page renders again.
-  await quest.getByRole('tab', { name: 'Live' }).click();
-  await quest.getByRole('tab', { name: 'Archive' }).click();
+  await atlas.getByRole('tab', { name: 'Live' }).click();
+  await atlas.getByRole('tab', { name: 'Archive' }).click();
   await waitForSettled(page);
-  await expect(heading(quest)).toHaveText('Session Archive');
+  await expect(heading(atlas)).toHaveText('Past sessions');
 
   // The heading is in the shared program page, so Save cannot write it for one variant.
   await inspector.getByRole('button', { name: 'Save text' }).click();
@@ -875,13 +875,13 @@ test('the Text field shows a text draft live in one or all variants, and Save re
 
   await inspector.getByRole('button', { name: 'All variants' }).click();
   await waitForSettled(page);
-  await expect(heading(atlas)).toHaveText('Session Archive');
-  const drafts = page.getByRole('region', { name: 'Field Quest changes' });
-  await expect(drafts.locator('li')).toContainText('Text: Session archive → Session Archive (all variants)');
+  await expect(heading(quest)).toHaveText('Past sessions');
+  const drafts = page.getByRole('region', { name: 'Pocket Atlas changes' });
+  await expect(drafts.locator('li')).toContainText('Text: Session archive → Past sessions (all variants)');
 
-  // Turning drafts off shows the source text.
+  // Turning drafts off shows the source text. Field Quest sets its own archive title.
   await page.getByLabel('Show changes in previews').uncheck();
   await waitForSettled(page);
   await expect(heading(atlas)).toHaveText('Session archive');
-  await expect(heading(quest)).toHaveText('Session archive');
+  await expect(heading(quest)).toHaveText('Session Archive');
 });
