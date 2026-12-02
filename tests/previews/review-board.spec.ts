@@ -5,9 +5,12 @@ import { type FrameLocator, type Page } from '@playwright/test';
 import type { Operation, QueueView, RequestRecord } from '../../src/workspace/review/queue/protocol';
 import { MemberCard } from '../../src/ui/content';
 import { programActions } from '../../src/club-web/state-actions';
+import { programTabs, programTabsLabel } from '../../src/pages/program-tabs';
 import { expect, test, waitForSettled } from '../support/browser';
 
 const board = '/review/?variants=pocket-atlas,field-quest&width=390';
+// Board tests read page text from its source definitions or from the page, so a reviewer's text edit does not break them.
+const tabName = (value: string) => programTabs.find(tab => tab.value === value)!.label;
 
 function frame(page: Page, variant: string, width = 390) {
   return page.frameLocator(`iframe[title="${variant} at ${width} px"]`);
@@ -725,10 +728,10 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
 test('an element in the Archive tab records its declared state, reopens it, and reports a missing tab', async ({ page, baseURL }) => {
   await page.goto(board + '&path=/live&inspector=layered&layer=6');
   const atlas = frame(page, 'Pocket Atlas');
-  const tabs = atlas.getByRole('tablist', { name: 'Program states' });
+  const tabs = atlas.getByRole('tablist', { name: programTabsLabel });
   const inspector = page.getByRole('region', { name: 'Inspector' });
   const shownIn = inspector.locator('.component-state');
-  const archiveHeading = atlas.getByRole('heading', { name: 'Session archive' });
+  const archiveHeading = atlas.getByRole('tabpanel', { name: tabName('archive') }).getByRole('heading', { level: 2 }).first();
   const pick = async (target: ReturnType<FrameLocator['getByRole']>) => {
     await page.getByRole('button', { name: 'Select element' }).click();
     await target.click({ force: true });
@@ -736,7 +739,7 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   };
 
   // Mouse: the reviewer opens Archive in the preview, then selects an element in its panel.
-  await tabs.getByRole('tab', { name: 'Archive' }).click();
+  await tabs.getByRole('tab', { name: tabName('archive') }).click();
   await waitForSettled(page);
   await pick(archiveHeading);
   await expect(shownIn).toHaveText('Shows in Archive tab');
@@ -745,15 +748,15 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await expect(shownIn).toHaveCount(0);
 
   // Keyboard: return to Live, select in its panel, then open Archive again.
-  await tabs.getByRole('tab', { name: 'Archive' }).focus();
+  await tabs.getByRole('tab', { name: tabName('archive') }).focus();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Enter');
   await waitForSettled(page);
-  await expect(tabs.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
-  await pick(atlas.getByRole('heading', { name: 'Chat' }));
+  await expect(tabs.getByRole('tab', { name: tabName('live') })).toHaveAttribute('aria-selected', 'true');
+  await pick(atlas.getByRole('tabpanel', { name: tabName('live') }).getByRole('heading', { level: 2 }).first());
   await expect(shownIn).toHaveText('Shows in Live tab');
-  await tabs.getByRole('tab', { name: 'Live' }).focus();
+  await tabs.getByRole('tab', { name: tabName('live') }).focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
@@ -783,7 +786,7 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await waitForSettled(page);
-  await expect(tabs.getByRole('tab', { name: 'Live' })).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.getByRole('tab', { name: tabName('live') })).toHaveAttribute('aria-selected', 'true');
   const blocked = page.getByRole('region', { name: 'Pocket Atlas requests' }).locator('details.request').filter({ hasText: 'blocked' });
   await blocked.locator('summary').click();
   await blocked.getByRole('button', { name: 'Edit and resubmit' }).click();
@@ -791,7 +794,7 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
   await drafts.locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
   await waitForSettled(page);
-  await expect(tabs.getByRole('tab', { name: 'Archive' })).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.getByRole('tab', { name: tabName('archive') })).toHaveAttribute('aria-selected', 'true');
   await expect(shownIn).toHaveText('Shows in Archive tab');
   await expect.poll(color).toBe('rgb(255, 0, 0)');
   queueCli(baseURL!, 'withdraw', { ref });
@@ -818,7 +821,7 @@ test('an agent can repeat a declared state step on the plain preview with access
   await tab.click();
   await waitForSettled(page);
   await expect(tab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel', { name: step.tab }).getByRole('heading', { name: 'Session archive' })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: step.tab }).getByRole('heading', { level: 2 }).first()).toBeVisible();
 });
 
 test('Request change saves the note and requests every change to the selected element in one step', async ({ page, baseURL }) => {
@@ -843,45 +846,46 @@ test('Request change saves the note and requests every change to the selected el
   queueCli(baseURL!, 'withdraw', { ref: { id: request.id, revision: request.revision } });
 });
 
-test('the Text field shows a text draft live in one or all variants, and Save refuses a shared file for one variant', async ({ page }) => {
+test('the Text field shows a text draft live in one or all variants, and Save explains why it cannot write', async ({ page }) => {
   await page.goto(board + '&path=/live&inspector=layered&layer=1');
   const atlas = frame(page, 'Pocket Atlas');
   const quest = frame(page, 'Field Quest');
   const inspector = page.getByRole('region', { name: 'Inspector' });
-  const heading = (variant: FrameLocator) => variant.locator('.tabs-panel h2').filter({ visible: true });
-  for (const variant of [atlas, quest]) await variant.getByRole('tab', { name: 'Archive' }).click();
+  // The first archive entry's details line is a template string, so it is never a string literal in source.
+  const details = (variant: FrameLocator) => variant.locator('.archive-item p.fine').first();
+  for (const variant of [atlas, quest]) await variant.getByRole('tab', { name: tabName('archive') }).click();
   await waitForSettled(page);
+  const source = { atlas: await details(atlas).textContent(), quest: await details(quest).textContent() };
+  const draft = `${source.atlas} (draft)`;
   await page.getByRole('button', { name: 'Select element' }).click();
-  await atlas.getByRole('heading', { name: 'Session archive', exact: true }).click({ force: true });
+  await details(atlas).click({ force: true });
   await waitForSettled(page);
 
   const text = inspector.getByRole('textbox', { name: 'Text' });
-  await expect(text).toHaveValue('Session archive');
-  await text.fill('Past sessions');
+  await expect(text).toHaveValue(source.atlas!);
+  await text.fill(draft);
   await waitForSettled(page);
-  await expect(heading(atlas)).toHaveText('Past sessions');
-  await expect(heading(quest)).toHaveText('Session Archive');
+  await expect(details(atlas)).toHaveText(draft);
+  await expect(details(quest)).toHaveText(source.quest!);
 
   // The draft stays when the page renders again.
-  await atlas.getByRole('tab', { name: 'Live' }).click();
-  await atlas.getByRole('tab', { name: 'Archive' }).click();
+  await atlas.getByRole('tab', { name: tabName('live') }).click();
+  await atlas.getByRole('tab', { name: tabName('archive') }).click();
   await waitForSettled(page);
-  await expect(heading(atlas)).toHaveText('Past sessions');
+  await expect(details(atlas)).toHaveText(draft);
 
-  // The heading is in the shared program page, so Save cannot write it for one variant.
   await inspector.getByRole('button', { name: 'Save text' }).click();
   await waitForSettled(page);
-  await expect(page.getByRole('status').filter({ hasText: 'other variants share' })).toContainText('src/pages/program.ts');
+  await expect(page.getByRole('status').filter({ hasText: 'is not a string literal' })).toContainText('Use Request change');
 
   await inspector.getByRole('button', { name: 'All variants' }).click();
   await waitForSettled(page);
-  await expect(heading(quest)).toHaveText('Past sessions');
-  const drafts = page.getByRole('region', { name: 'Pocket Atlas changes' });
-  await expect(drafts.locator('li')).toContainText('Text: Session archive → Past sessions (all variants)');
+  await expect(details(quest)).toHaveText(draft);
+  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' }).locator('li')).toContainText('(all variants)');
 
-  // Turning drafts off shows the source text. Field Quest sets its own archive title.
+  // Turning drafts off shows the source text.
   await page.getByLabel('Show changes in previews').uncheck();
   await waitForSettled(page);
-  await expect(heading(atlas)).toHaveText('Session archive');
-  await expect(heading(quest)).toHaveText('Session Archive');
+  await expect(details(atlas)).toHaveText(source.atlas!);
+  await expect(details(quest)).toHaveText(source.quest!);
 });
