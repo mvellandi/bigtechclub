@@ -52,4 +52,4 @@ The inspector shows the log entry number, the Model, and the props of the select
 
 ## Agent notification
 
-The development server can start an agent turn when a request is queued. Put an `https` webhook URL in `webhook-url` in the checkout's queue directory, `~/.local/state/bigtechclub/review-queue/<sha256 of the checkout path>/`. Set the file mode to `600`. The server sends only `{ "event": "review-request", "id", "revision" }`. The agent reads the request from the local queue. Without the file, the server sends nothing.
+The development server can start an agent turn when a request is queued. Put a webhook URL in `webhook-url` in the checkout's queue directory, `~/.local/state/bigtechclub/review-queue/<sha256 of the checkout path>/`. Use `https`, or `http` on a loopback address such as the local T3 server. Set the file mode to `600`. The server sends only `{ "event": "review-request", "id", "revision" }`. The agent reads the request from the local queue. Without the file, the server sends nothing.

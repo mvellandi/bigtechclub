@@ -63,8 +63,16 @@ export function reviewQueuePlugin(root: string): Plugin {
     } catch {
       return;
     }
-    if (!url.startsWith('https://')) return console.warn('[review queue] webhook-url must be an https URL.');
-    void fetch(url, {
+    let target: URL;
+    try {
+      target = new URL(url);
+    } catch {
+      return console.warn('[review queue] webhook-url is not a URL.');
+    }
+    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && loopbackHosts.includes(target.hostname))) {
+      return console.warn('[review queue] webhook-url must use https, or http on a loopback address.');
+    }
+    void fetch(target, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ event: 'review-request', id: request.id, revision: request.revision }),
