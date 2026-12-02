@@ -75,27 +75,29 @@ export function changesView(h: Html.H<Message>, model: Board, openedCommit: stri
     groups.map(group => {
       const changes = entries.filter(change => change.variant === group.id);
       return h.section.key(group.id).class('change-group').attr('aria-label', `${group.name} changes`).children(
-        h.h3(group.name, ' ', h.span(`· ${changes.length}`)),
-        h.ul.children(changes.map(change => h.li.key(change.id).children(
-          h.button.class('link').attr('type', 'button').on('click', Message.Reveal({ change })).children(change.element.label),
-          h.span.class('where').children(
-            h.code(change.path), change.scope.media && ` · ${mediaLabel(change.scope.media)}`,
-            instanceScopeText(change),
+        h.details.children(
+          h.summary(group.name, ' ', h.span(`· ${changes.length}`)),
+          h.ul.children(changes.map(change => h.li.key(change.id).children(
+            h.button.class('link').attr('type', 'button').on('click', Message.Reveal({ change })).children(change.element.label),
+            h.span.class('where').children(
+              h.code(change.path), change.scope.media && ` · ${mediaLabel(change.scope.media)}`,
+              instanceScopeText(change),
+            ),
+            h.span.class('what').children(change.style
+              ? [h.code(change.style.property), ` ${change.style.before} → `, h.strong(change.style.after)]
+              : `Note: ${change.note}`),
+            h.button.class('remove').attrs({ type: 'button', 'aria-label': `Remove change to ${change.element.label}` })
+              .on('click', Message.Remove({ id: change.id })).children('✕'),
+          ))),
+          h.div.class('actions').children(
+            Button(h, {
+              props: { disabled: model.queueBusy || !model.queue },
+              onPress: Message.SubmitChanges({ variant: group.id }),
+            }).children('Submit change set'),
+            h.button.attr('type', 'button').on('click', Message.Copy({ entries: changes })).children('Copy change set'),
+            h.button.attr('type', 'button').on('click', Message.Download({ entries: changes })).children('Download'),
+            h.button.attr('type', 'button').on('click', Message.RemoveVariant({ variant: group.id, name: group.name })).children('Remove all'),
           ),
-          h.span.class('what').children(change.style
-            ? [h.code(change.style.property), ` ${change.style.before} → `, h.strong(change.style.after)]
-            : `Note: ${change.note}`),
-          h.button.class('remove').attrs({ type: 'button', 'aria-label': `Remove change to ${change.element.label}` })
-            .on('click', Message.Remove({ id: change.id })).children('✕'),
-        ))),
-        h.div.class('actions').children(
-          Button(h, {
-            props: { disabled: model.queueBusy || !model.queue },
-            onPress: Message.SubmitChanges({ variant: group.id }),
-          }).children('Submit change set'),
-          h.button.attr('type', 'button').on('click', Message.Copy({ entries: changes })).children('Copy change set'),
-          h.button.attr('type', 'button').on('click', Message.Download({ entries: changes })).children('Download'),
-          h.button.attr('type', 'button').on('click', Message.RemoveVariant({ variant: group.id, name: group.name })).children('Remove all'),
         ),
       );
     }),

@@ -155,7 +155,13 @@ test('changes accumulate across pages, survive a reload, and export as one chang
 
   await page.reload();
   const changes = page.getByRole('region', { name: 'Field Quest changes' });
+  await expect(changes.getByText('Field Quest · 3')).toBeVisible();
+  await expect(changes.getByRole('button', { name: 'Copy change set' })).toBeHidden();
+  await changes.locator('summary').click();
   await expect(changes.getByRole('listitem')).toHaveCount(3);
+  await changes.locator('summary').click();
+  await expect(changes.getByRole('button', { name: 'Copy change set' })).toBeHidden();
+  await changes.locator('summary').click();
 
   await changes.getByRole('button', { name: 'Copy change set' }).click();
   await waitForSettled(page);
@@ -338,6 +344,8 @@ async function phoneDraft(page: Page, value: string) {
 }
 
 async function submitDraft(page: Page, revision: number) {
+  const group = page.getByRole('region', { name: draftGroup });
+  if (!await group.locator('details').evaluate(element => element.hasAttribute('open'))) await group.locator('summary').click();
   await page.getByRole('region', { name: draftGroup }).getByRole('button', { name: 'Submit change set' }).click();
   await waitForSettled(page);
   await expect(page.getByRole('region', { name: fieldHistory })).toContainText('queued');
