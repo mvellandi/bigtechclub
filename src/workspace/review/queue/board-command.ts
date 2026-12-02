@@ -21,14 +21,15 @@ function localPath(raw: string) {
   return url.pathname + url.search + url.hash;
 }
 
-export function snapshot(change: Change, commit: string): Draft | null {
-  if (!change.theme || change.sourceCommit !== commit) return null;
+/** The submitted copy of a draft. The queue checks that the checkout includes the draft's source commit. */
+export function snapshot(change: Change): Draft | null {
+  if (!change.theme || !change.sourceCommit) return null;
   return { ...change, theme: change.theme, url: localPath(change.url), element: { ...change.element, state: null } };
 }
 
-function sameDraft(change: Change, recorded: Draft, baseCommit: string) {
+function sameDraft(change: Change, recorded: Draft) {
   if (change.id !== recorded.id || change.updatedAt !== recorded.updatedAt) return false;
-  const candidate = snapshot(change, baseCommit);
+  const candidate = snapshot(change);
   if (!candidate) return false;
   const normalize = Schema.decodeUnknownSync(Draft);
   return JSON.stringify(normalize(candidate)) === JSON.stringify(normalize(recorded));
@@ -73,44 +74,48 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
   args: { action: Action },
   success: Message,
 }) {
-  static readonly layer = this.toLayer(({ action }) => Effect.tryPromise(async signal => {
-    const post = (operation: Parameters<typeof sendQueueOperation>[1]) => sendQueueOperation(window.location.origin, operation, signal);
-    let status = '';
-    if (action.type === 'submit') {
-      const { changes, baseCommit, existing } = action;
-      const [first] = changes;
-      const same = existing?.submission.baseCommit === baseCommit && existing.submission.changes.length === changes.length &&
-        changes.every(change => existing.submission.changes.some(saved => sameDraft(change, saved, baseCommit)));
-      const submission = same ? existing.submission : await withRetryKey({
-        version: 4, kind: 'review-change-set', authorization: 'reviewer', baseCommit,
-        app: first.app, variant: first.variant, changes,
-        ...(existing ? { replaces: { id: existing.id, revision: existing.revision } } : {}),
-      });
-      const result = decode(RequestRecord, await post({ type: 'submit', submission }));
-      status = result.revision > 1 ? `Request updated to revision ${result.revision}.` : 'Request submitted.';
-    } else if (action.type === 'history') {
-      status = `Requests updated at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`;
-    } else if (action.type === 'authorize') {
-      const { id, revision, submission: { key: _key, ...input } } = action.request;
-      const submission = await withRetryKey({ ...input, authorization: 'reviewer', replaces: { id, revision } });
-      await post({ type: 'submit', submission });
-      status = 'Request authorized.';
-    } else if (action.type === 'verify') {
-      await post({ type: 'review', ref: action.ref, review: { status: 'verified', commit: action.commit } });
-      status = 'Request verified.';
-    } else if (action.type === 'reject') {
-      const reason = window.prompt('Why are you rejecting this result?')?.trim();
-      if (reason) {
-        await post({ type: 'review', ref: action.ref, review: { status: 'rejected', reason } });
-        status = 'Request rejected.';
+  static readonly layer = this.toLayer(({ action }) => {
+    const place = action.type === 'submit' ? 'changes' : 'requests';
+    return Effect.tryPromise(async signal => {
+      const post = (operation: Parameters<typeof sendQueueOperation>[1]) => sendQueueOperation(window.location.origin, operation, signal);
+      let status = '';
+      if (action.type === 'submit') {
+        const { changes, baseCommit, existing } = action;
+        const [first] = changes;
+        const same = existing?.submission.baseCommit === baseCommit && existing.submission.changes.length === changes.length &&
+          changes.every(change => existing.submission.changes.some(saved => sameDraft(change, saved)));
+        const submission = same ? existing.submission : await withRetryKey({
+          version: 4, kind: 'review-change-set', authorization: 'reviewer', baseCommit,
+          app: first.app, variant: first.variant, changes,
+          ...(existing ? { replaces: { id: existing.id, revision: existing.revision } } : {}),
+        });
+        const result = decode(RequestRecord, await post({ type: 'submit', submission }));
+        status = (result.revision > 1 ? `Request updated to revision ${result.revision}.` : 'Request submitted.') + ' See Requests below.';
+      } else if (action.type === 'history') {
+        status = `Requests updated at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`;
+      } else if (action.type === 'authorize') {
+        const { id, revision, submission: { key: _key, ...input } } = action.request;
+        const submission = await withRetryKey({ ...input, authorization: 'reviewer', replaces: { id, revision } });
+        await post({ type: 'submit', submission });
+        status = 'Request authorized.';
+      } else if (action.type === 'verify') {
+        await post({ type: 'review', ref: action.ref, review: { status: 'verified', commit: action.commit } });
+        status = 'Request verified.';
+      } else if (action.type === 'reject') {
+        const reason = window.prompt('Why are you rejecting this result?')?.trim();
+        if (reason) {
+          await post({ type: 'review', ref: action.ref, review: { status: 'rejected', reason } });
+          status = 'Request rejected.';
+        }
       }
-    }
-    const queue = decode(QueueView, await post({ type: 'history' }));
-    const saved = loadChanges();
-    const remaining = retireVerified(saved, queue);
-    if (remaining.length !== saved.length) saveChanges(remaining);
-    return Message.QueueUpdated({ queue, status });
-  }).pipe(Effect.catch(cause => Effect.succeed(Message.QueueFailed({
-    status: cause.cause instanceof Error ? cause.cause.message : 'The local queue is unavailable.',
-  })))));
+      const queue = decode(QueueView, await post({ type: 'history' }));
+      const saved = loadChanges();
+      const remaining = retireVerified(saved, queue);
+      if (remaining.length !== saved.length) saveChanges(remaining);
+      return Message.QueueUpdated({ queue, status, place });
+    }).pipe(Effect.catch(cause => Effect.succeed(Message.QueueFailed({
+      place,
+      status: cause.cause instanceof Error ? cause.cause.message : 'The local queue is unavailable.',
+    }))));
+  });
 }

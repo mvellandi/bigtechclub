@@ -164,3 +164,14 @@ test('rejects invalid snapshots and cross-origin requests', async () => {
   expect((await client.post({ type: 'submit', submission: { ...submission, baseCommit: testedCommit } })).status).toBe(409);
   expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, requests: [] });
 });
+
+test('a draft recorded on an earlier commit of the checkout can be submitted', async () => {
+  const client = await start();
+  const earlier = 'd'.repeat(40);
+  const input = { ...submission, key: 'earlier-draft', changes: submission.changes.map(change => ({ ...change, sourceCommit: earlier })) };
+  const refused = await client.post({ type: 'submit', submission: input });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ error: expect.stringContaining('does not include') });
+  ancestors = [earlier];
+  expect(await submit(client, input)).toMatchObject({ status: 'queued', submission: { baseCommit } });
+});

@@ -348,7 +348,8 @@ async function submitDraft(page: Page, revision: number) {
   if (!await group.locator('details').evaluate(element => element.hasAttribute('open'))) await group.locator('summary').click();
   await page.getByRole('region', { name: draftGroup }).getByRole('button', { name: 'Submit change set' }).click();
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Requests', exact: true })).toContainText(revision > 1 ? `revision ${revision}` : 'Request submitted.');
+  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
+    .toHaveText((revision > 1 ? `Request updated to revision ${revision}.` : 'Request submitted.') + ' See Requests below.');
   await expect(page.getByRole('region', { name: fieldRequests })).toContainText('queued');
   await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
 }

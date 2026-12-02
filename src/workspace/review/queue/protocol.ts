@@ -73,7 +73,6 @@ export function validateSubmission(submission: Submission) {
   for (const change of changes) {
     const { id, style, note, element, scope, viewport, path } = change;
     if (!id || !Number.isFinite(Date.parse(change.updatedAt)) || change.app !== app || change.variant !== variant ||
-        (change.sourceCommit !== undefined && change.sourceCommit !== submission.baseCommit) ||
         !path.startsWith('/') || path.startsWith('//') || viewport.width <= 0 || viewport.height <= 0 ||
         !mediaOptions.some(option => option.value === scope.media) || !element.anchor || !element.selector ||
         !element.source?.instancePath || !element.source.component || (!style && !note?.trim()) ||

@@ -284,14 +284,14 @@ const ReviewBoard = Html.component({
       if ($.model.queueBusy || !$.model.queue) return $.model;
       const baseCommit = $.model.queue.commit;
       const entries = unsubmitted($.model.changes, $.model.queue).filter(change => change.app === $.model.app && change.variant === variant);
-      const changes = entries.map(change => snapshot(change, baseCommit));
+      const changes = entries.map(snapshot);
       if (!changes.length) return $.model;
       if (changes.some(change => !change)) {
-        return $.evolve({ queueStatus: 'Reopen the current preview and recapture drafts that lack its source revision.' });
+        return $.evolve({ status: 'A change has no source commit. Select its element again, then submit.' });
       }
       const drafts = changes.filter(change => change !== null);
       const existing = currentRequest($.model.queue.requests, drafts);
-      return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
+      return $.evolve({ queueBusy: true, status: 'Submitting request…' }).run(QueueCommand.make({
         action: { type: 'submit', changes: drafts, baseCommit, existing },
       }));
     },
@@ -309,10 +309,11 @@ const ReviewBoard = Html.component({
         action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
       }));
     },
-    QueueUpdated: ($, { queue, status }) => $.evolve({
-      queue, queueBusy: false, queueStatus: status, changes: retireVerified($.model.changes, queue),
+    QueueUpdated: ($, { queue, status, place }) => $.evolve({
+      queue, queueBusy: false, changes: retireVerified($.model.changes, queue),
+      ...(place === 'changes' ? { status } : { queueStatus: status }),
     }),
-    QueueFailed: ($, { status }) => $.evolve({ queueBusy: false, queueStatus: status }),
+    QueueFailed: ($, { status, place }) => $.evolve({ queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) }),
     Status: ($, { status }) => $.evolve({ status }),
   },
   view: (h, model) => {

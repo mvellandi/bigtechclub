@@ -6,6 +6,9 @@ import { FrameEvent } from './preview-frame';
 import { InspectorId } from './inspectors';
 import { QueueView, Reference, RequestRecord } from './queue/protocol';
 
+/** The panel section that shows the result of a queue operation. */
+const QueuePlace = Schema.Literals(['changes', 'requests']);
+
 export const Message = UiSchema.TaggedEnum({
   Resized: { width: Schema.Finite },
   AppChanged: { app: Schema.String },
@@ -37,8 +40,8 @@ export const Message = UiSchema.TaggedEnum({
   AuthorizeProposal: { request: RequestRecord },
   RefreshQueue: {},
   ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },
-  QueueUpdated: { queue: QueueView, status: Schema.String },
-  QueueFailed: { status: Schema.String },
+  QueueUpdated: { queue: QueueView, status: Schema.String, place: QueuePlace },
+  QueueFailed: { status: Schema.String, place: QueuePlace },
   Status: { status: Schema.String },
 });
 export type Message = typeof Message.Type;

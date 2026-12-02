@@ -60,7 +60,10 @@ export function queueService({
       case 'submit': {
         const validatePreview = await loadPreviewValidator();
         return queue.submit(operation.submission, submission => {
-          if (submission.baseCommit !== commit()) throw new QueueError('The checkout changed. Reopen the preview and recapture the draft.', 409);
+          if (submission.baseCommit !== commit()) throw new QueueError('The checkout changed. Reload the board and submit again.', 409);
+          if (submission.changes.some(change => change.sourceCommit !== undefined && !includes(change.sourceCommit))) {
+            throw new QueueError('A change was recorded on a commit that this checkout does not include. Select its element again.', 409);
+          }
           for (const change of submission.changes) validatePreview(submission.app, submission.variant, change.url);
         });
       }
