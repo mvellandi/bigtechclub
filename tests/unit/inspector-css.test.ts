@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import {
+  alignmentOf, alignmentStyles, colorOf, flowOf, flowStyles, pixels, sizeModeOf, sizeStyles, transparent,
+} from '../../src/workspace/review/controls/css';
+
+describe('inspector CSS mapping', () => {
+  it('reads the flow from display and direction', () => {
+    expect(flowOf('block', 'row')).toBe('block');
+    expect(flowOf('inline-flex', 'row')).toBe('horizontal');
+    expect(flowOf('flex', 'column-reverse')).toBe('vertical');
+    expect(flowOf('grid', 'row')).toBe('grid');
+    expect(flowStyles('vertical')).toEqual([{ property: 'display', value: 'flex' }, { property: 'flex-direction', value: 'column' }]);
+  });
+
+  it('maps the alignment matrix to the axis properties of each flow', () => {
+    expect(alignmentStyles('horizontal', 'end', 'center')).toEqual([
+      { property: 'justify-content', value: 'end' }, { property: 'align-items', value: 'center' },
+    ]);
+    expect(alignmentStyles('vertical', 'end', 'center')).toEqual([
+      { property: 'align-items', value: 'end' }, { property: 'justify-content', value: 'center' },
+    ]);
+    expect(alignmentStyles('grid', 'start', 'end')).toEqual([
+      { property: 'justify-items', value: 'start' }, { property: 'align-items', value: 'end' },
+    ]);
+    expect(alignmentStyles('block', 'start', 'start')).toEqual([]);
+  });
+
+  it('reads the alignment cell, and no cell for stretch', () => {
+    expect(alignmentOf('horizontal', { 'justify-content': 'flex-end', 'align-items': 'center' })).toEqual({ x: 'end', y: 'center' });
+    expect(alignmentOf('horizontal', { 'justify-content': 'normal', 'align-items': 'normal' })).toBeNull();
+    expect(alignmentOf('vertical', { 'justify-content': 'normal', 'align-items': 'start' })).toEqual({ x: 'start', y: 'start' });
+    expect(alignmentOf('block', {})).toBeNull();
+  });
+
+  it('expresses Fixed, Hug, and Fill with the parent flow', () => {
+    const row = { display: 'flex', direction: 'row' };
+    expect(sizeStyles('width', 'fill', 120, row)).toEqual([{ property: 'width', value: 'auto' }, { property: 'flex-grow', value: '1' }]);
+    expect(sizeStyles('height', 'fill', 40, row)).toEqual([{ property: 'height', value: 'stretch' }]);
+    expect(sizeStyles('width', 'hug', 120, null)).toEqual([{ property: 'width', value: 'fit-content' }]);
+    expect(sizeStyles('width', 'fixed', 120.5, row)).toEqual([{ property: 'width', value: '120.5px' }, { property: 'flex-grow', value: '0' }]);
+    expect(sizeModeOf('auto', '1', 'width', row)).toBe('fill');
+    expect(sizeModeOf('fit-content', '0', 'width', row)).toBe('hug');
+    expect(sizeModeOf('120px', '0', 'width', row)).toBe('fixed');
+  });
+
+  it('reads computed colors and lengths', () => {
+    expect(colorOf('rgb(42, 34, 64)')).toEqual({ hex: '#2a2240', alpha: 1 });
+    expect(colorOf('rgba(0, 0, 0, 0)')).toEqual({ hex: '#000000', alpha: 0 });
+    expect(colorOf('rgb(255 211 110 / 50%)')).toEqual({ hex: '#ffd36e', alpha: 0.5 });
+    expect(transparent('rgba(0, 0, 0, 0)')).toBe(true);
+    expect(transparent('transparent')).toBe(true);
+    expect(pixels('8px 12px')).toBe(8);
+    expect(pixels('normal')).toBeNull();
+  });
+});

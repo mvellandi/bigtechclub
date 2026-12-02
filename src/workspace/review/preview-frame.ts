@@ -29,6 +29,11 @@ export const Selection = Schema.Struct({
   source: Schema.NullOr(Source),
   state: Schema.NullOr(State),
   before: Schema.Record(Schema.String, Schema.String),
+  /** Properties whose computed value differs between the elements that the all-instances scope matches. */
+  mixed: Schema.Array(Schema.String),
+  /** True when the element has its own text, not only text in child elements. */
+  textual: Schema.Boolean,
+  parent: Schema.NullOr(Schema.Struct({ display: Schema.String, direction: Schema.String })),
   crumbs: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String })),
 });
 const Request = Schema.Struct({ selector: Schema.String, token: Schema.Int, scroll: Schema.Boolean });
@@ -72,14 +77,19 @@ function selectionOf(element: Element): typeof Selection.Type {
   if (sheet) sheet.disabled = true;
   const computed = win.getComputedStyle(element);
   const before = Object.fromEntries(editableProperties.map(property => [property, computed.getPropertyValue(property)]));
+  const identity = identify(element);
+  const matches = identity.reviewKey ? [...doc.querySelectorAll(selectorFor(identity, 'all'))] : [element];
+  const others = matches.filter(node => node !== element).map(node => win.getComputedStyle(node));
+  const mixed = editableProperties.filter(property => others.some(style => style.getPropertyValue(property) !== before[property]));
+  const parentStyle = element.parentElement ? win.getComputedStyle(element.parentElement) : null;
+  const parent = parentStyle ? { display: parentStyle.display, direction: parentStyle.flexDirection } : null;
   if (sheet) sheet.disabled = wasDisabled;
 
   const frame = win.workspaceBridge;
   const owner = frame?.ownerAt(frame.root, element);
-  const identity = identify(element);
   return {
     identity,
-    matchingCount: identity.reviewKey ? doc.querySelectorAll(selectorFor(identity, 'all')).length : 1,
+    matchingCount: matches.length,
     routeId: doc.querySelector('main[data-route-id]')?.getAttribute('data-route-id') ?? null,
     path: pathOf(win),
     url: win.location.href,
@@ -91,6 +101,9 @@ function selectionOf(element: Element): typeof Selection.Type {
     source: owner ? { component: owner.component, instancePath: owner.path, file: null, line: null } : null,
     state: owner && frame ? frame.stateOf(owner.instance) as typeof State.Type | null : null,
     before,
+    mixed,
+    textual: [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()),
+    parent,
     crumbs: ancestry(element).map(node => ({ selector: selectorFor(identify(node), 'one'), label: describe(node) })),
   };
 }

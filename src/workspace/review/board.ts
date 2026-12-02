@@ -119,8 +119,7 @@ function designSwitch(h: Html.H<Message>, model: Board) {
     design.layers.length > 0 && [
       h.label('Layer', h.select.attr('aria-label', 'Layer').value(String(model.layer)).on('change', ({ value }) =>
         Message.InspectorChanged({ inspector: model.inspector, layer: Number(value) }),
-      ).children(design.layers.map((layer, index) => h.option.attr('value', String(index)).children(`${index} · ${layer.name}`)))),
-      h.p.class('layer-question').children(design.layers[model.layer]?.question ?? ''),
+      ).children(design.layers.map((layer, index) => h.option.attrs({ value: String(index), title: layer.question }).children(`${index} · ${layer.name}`)))),
     ],
   );
 }
@@ -141,7 +140,7 @@ const ReviewBoard = Html.component({
       ...$.props.initial,
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null,
       scope: defaultScope, changes: $.props.changes, showChanges: true, note: '', status: '',
-      columnWidth: 0, request: null, requestToken: 0, queue: null, queueBusy: true, queueStatus: '',
+      columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
     };
     return $.set(initial).run(updateLocation(initial),
       QueueCommand.make({ action: { type: 'history' }, openedCommit: $.props.openedCommit }));
@@ -224,6 +223,16 @@ const ReviewBoard = Html.component({
       const change = newChange($.model, $.model.selected, { style: { property, before, after: value.trim() }, note: null });
       return $.run(recordChange.make({ change }));
     },
+    StylesChanged: ($, { styles }) => {
+      const selected = $.model.selected;
+      if (!selected || !styles.length) return $.model;
+      const [first, ...rest] = styles.map(({ property, value }) => recordChange.make({
+        change: newChange($.model, selected, { style: { property, before: selected.before[property], after: value.trim() }, note: null }),
+      }));
+      return $.run(first, ...rest);
+    },
+    HintOpened: ($, { id }) => $.evolve({ hint: id }),
+    HintClosed: ($, { id }) => $.model.hint === id ? $.evolve({ hint: null }) : $.model,
     NoteEdited: ($, { note }) => $.evolve({ note }),
     NoteSaved: ($) => {
       if (!$.model.selected) return $.model;

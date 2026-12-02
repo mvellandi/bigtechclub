@@ -1,0 +1,110 @@
+// Maps the inspector's design controls to CSS longhand values and back. The controls use editor terms
+// (flow, alignment cell, Hug, Fill); a review change always records CSS properties.
+
+export interface Style { property: string; value: string }
+export type Flow = 'block' | 'vertical' | 'horizontal' | 'grid';
+export type SizeMode = 'fixed' | 'hug' | 'fill';
+export interface Parent { display: string; direction: string }
+export const positions = ['start', 'center', 'end'] as const;
+export type Position = typeof positions[number];
+
+const keyword: Record<string, string> = {
+  'flex-start': 'start', 'flex-end': 'end', left: 'start', right: 'end', 'self-start': 'start', 'self-end': 'end',
+  'inline-flex': 'flex', 'inline-grid': 'grid', 'inline-block': 'block', inline: 'block',
+};
+export const normalize = (value: string) => keyword[value] ?? value;
+
+/** The first length in a computed value as a number, or null when the value has none (`normal`, `auto`). */
+export function pixels(value: string) {
+  const number = Number.parseFloat(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+export const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+
+export function flowOf(display: string, direction: string): Flow {
+  const kind = normalize(display);
+  if (kind === 'grid') return 'grid';
+  if (kind === 'flex') return direction.startsWith('column') ? 'vertical' : 'horizontal';
+  return 'block';
+}
+
+export function flowStyles(flow: Flow): Style[] {
+  switch (flow) {
+    case 'block': return [{ property: 'display', value: 'block' }];
+    case 'grid': return [{ property: 'display', value: 'grid' }];
+    case 'vertical': return [{ property: 'display', value: 'flex' }, { property: 'flex-direction', value: 'column' }];
+    case 'horizontal': return [{ property: 'display', value: 'flex' }, { property: 'flex-direction', value: 'row' }];
+  }
+}
+
+// The alignment matrix has a horizontal and a vertical position. Which CSS property each axis sets
+// depends on the flow: a horizontal flex row justifies along x, a vertical one along y, and a grid
+// aligns its items in both axes.
+function axes(flow: Flow) {
+  switch (flow) {
+    case 'horizontal': return { x: 'justify-content', y: 'align-items' };
+    case 'vertical': return { x: 'align-items', y: 'justify-content' };
+    case 'grid': return { x: 'justify-items', y: 'align-items' };
+    case 'block': return null;
+  }
+}
+
+export function alignmentOf(flow: Flow, values: Record<string, string>) {
+  const axis = axes(flow);
+  if (!axis) return null;
+  // `normal` acts as start for justify-content and as stretch for align-items and justify-items.
+  const read = (property: string) => {
+    const value = normalize(values[property] ?? '');
+    return value === 'normal' ? (property === 'justify-content' ? 'start' : 'stretch') : value;
+  };
+  const x = read(axis.x);
+  const y = read(axis.y);
+  const isPosition = (value: string): value is Position => (positions as readonly string[]).includes(value);
+  return isPosition(x) && isPosition(y) ? { x, y } : null;
+}
+
+export function alignmentStyles(flow: Flow, x: Position, y: Position): Style[] {
+  const axis = axes(flow);
+  return axis ? [{ property: axis.x, value: x }, { property: axis.y, value: y }] : [];
+}
+
+/** The property that distributes free space along the flow, for "space between". */
+export const distributeProperty = (flow: Flow) => flow === 'horizontal' || flow === 'vertical' ? 'justify-content' : null;
+
+const mainAxis = (parent: Parent | null) => {
+  const flow = parent ? flowOf(parent.display, parent.direction) : 'block';
+  return flow === 'horizontal' ? 'width' : flow === 'vertical' ? 'height' : null;
+};
+
+/** The size mode a recorded value expresses. A computed length is Fixed. */
+export function sizeModeOf(value: string, grow: string, axis: 'width' | 'height', parent: Parent | null): SizeMode {
+  if (value === 'fit-content' || value === 'max-content') return 'hug';
+  if (value === 'stretch' || value === '100%') return 'fill';
+  if (mainAxis(parent) === axis && Number.parseFloat(grow) > 0) return 'fill';
+  return 'fixed';
+}
+
+export function sizeStyles(axis: 'width' | 'height', mode: SizeMode, current: number, parent: Parent | null): Style[] {
+  const main = mainAxis(parent) === axis;
+  switch (mode) {
+    case 'fixed': return [{ property: axis, value: px(current) }, ...(main ? [{ property: 'flex-grow', value: '0' }] : [])];
+    case 'hug': return [{ property: axis, value: 'fit-content' }, ...(main ? [{ property: 'flex-grow', value: '0' }] : [])];
+    case 'fill': return main
+      ? [{ property: axis, value: 'auto' }, { property: 'flex-grow', value: '1' }]
+      : [{ property: axis, value: 'stretch' }];
+  }
+}
+
+/** `#rrggbb` and an alpha from 0 to 1 for a computed CSS color, or null for an unknown format. */
+export function colorOf(value: string) {
+  if (value === 'transparent') return { hex: '#000000', alpha: 0 };
+  if (/^#[0-9a-f]{6}$/i.test(value)) return { hex: value.toLowerCase(), alpha: 1 };
+  const match = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(value);
+  if (!match) return null;
+  const hex = '#' + match.slice(1, 4).map(part => Math.round(Number(part)).toString(16).padStart(2, '0')).join('');
+  const alpha = match[4] === undefined ? 1 : match[4].endsWith('%') ? Number.parseFloat(match[4]) / 100 : Number(match[4]);
+  return { hex, alpha };
+}
+
+export const transparent = (value: string) => (colorOf(value)?.alpha ?? 1) === 0;

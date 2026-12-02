@@ -66,6 +66,8 @@ export const Board = Schema.Struct({
   columnWidth: Schema.Finite,
   request: Schema.NullOr(SelectionRequest),
   requestToken: Schema.Int,
+  /** The open tooltip of an icon-only control. */
+  hint: Schema.NullOr(Schema.String),
 });
 export type Board = typeof Board.Type;
 export type Selected = NonNullable<Board['selected']>;

@@ -1,0 +1,169 @@
+// Icon-first inspector controls. Each control shows its function with an icon, names it for assistive
+// technology with aria-label, and shows the same name in a tooltip. Values come from the selection's
+// computed styles and the recorded changes. Edits send PropertyChanged or StylesChanged.
+import type { View } from '@effect/ui';
+import { Html } from '@effect/ui/html';
+import { NumberField, ToggleGroup, Tooltip } from '@effect/ui-kit';
+import { Minus, Plus, RotateCcw, type IconNode } from 'lucide';
+import { icon } from '../../../ui/icon';
+import { findChange, type Board, type Selected } from '../board-state';
+import { Message } from '../board-message';
+import { positions, type Position, type Style } from './css';
+
+export interface Ctx { h: Html.H<Message>; model: Board; selected: Selected }
+type Child = View.Input<Message>;
+type TipParts = Parameters<Parameters<typeof Tooltip<Message>>[1]['view']>[0];
+
+/** The current value of a property: the recorded change or the computed value, and whether it is mixed. */
+export function read({ model, selected }: Ctx, property: string) {
+  const change = findChange(model, selected, model.scope, property);
+  const before = selected.before[property] ?? '';
+  return {
+    before,
+    value: change?.style?.after ?? before,
+    changed: Boolean(change),
+    mixed: !change && model.scope.instances === 'all' && selected.mixed.includes(property),
+  };
+}
+
+export const set = (styles: Style[]) => styles.length === 1
+  ? Message.PropertyChanged(styles[0])
+  : Message.StylesChanged({ styles });
+
+/** Wraps a trigger with a tooltip whose open state is the board's `hint`. */
+export function tip(c: Ctx, id: string, label: string, draw: (tooltip: TipParts) => Child) {
+  const { h, model } = c;
+  return Tooltip(h, {
+    key: id,
+    props: { open: model.hint === id, sideOffset: 6, delay: 400 },
+    onEmit: { RequestedOpen: () => Message.HintOpened({ id }), RequestedClose: () => Message.HintClosed({ id }) },
+    view: tooltip => h.span.class('tip').children(
+      draw(tooltip),
+      tooltip.positioner(h.div.class('tip-positioner')).children(tooltip.popup(h.div.class('tip-popup')).children(label)),
+    ),
+  });
+}
+
+export interface Choice { value: string; label: string; icon: IconNode }
+
+/** A row of icon buttons with one pressed value. `choose` returns the message for a chosen value. */
+export function iconChoices(c: Ctx, options: {
+  id: string; label: string; value: string | null; choices: Choice[]; choose: (value: string) => Message; disabled?: boolean;
+}) {
+  const { h } = c;
+  const { id, label, value, choices, choose, disabled } = options;
+  return ToggleGroup(h, {
+    key: id,
+    props: { value: value && choices.some(choice => choice.value === value) ? [value] : [], items: choices.map(choice => ({ value: choice.value })), disabled },
+    onEmit: ({ value: next }) => next[0] === undefined ? undefined : choose(next[0]),
+    view: group => group.root(h.div.class('choices').attr('aria-label', label)).children(
+      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.label, tooltip => group.item({
+        element: tooltip.trigger(h.button.attr('aria-label', choice.label)),
+        value: choice.value,
+      }).children(icon(h, choice.icon, { size: 16 })))),
+    ),
+  });
+}
+
+/** A single icon toggle, such as wrap or space between. */
+export function iconToggle(c: Ctx, options: { id: string; label: string; icon: IconNode; pressed: boolean; styles: Style[]; disabled?: boolean }) {
+  const { h } = c;
+  return tip(c, options.id, options.label, tooltip => tooltip.trigger(h.button.class('icon-button').attrs({
+    type: 'button', 'aria-label': options.label, 'aria-pressed': options.pressed ? 'true' : 'false',
+  }).disabled(Boolean(options.disabled))).on('click', set(options.styles)).children(icon(h, options.icon, { size: 16 })));
+}
+
+/** An icon button that sends styles, such as add or remove a section. */
+export function iconAction(c: Ctx, options: { id: string; label: string; icon: IconNode; styles: Style[] }) {
+  const { h } = c;
+  return tip(c, options.id, options.label, tooltip => tooltip.trigger(h.button.class('icon-button').attrs({
+    type: 'button', 'aria-label': options.label,
+  })).on('click', set(options.styles)).children(icon(h, options.icon, { size: 16 })));
+}
+
+export function resetAction(c: Ctx, properties: string[], label: string) {
+  const styles = properties.flatMap(property => read(c, property).changed ? [{ property, value: read(c, property).before }] : []);
+  return styles.length ? iconAction(c, { id: `reset:${properties.join('+')}`, label: `Reset ${label}`, icon: RotateCcw, styles }) : null;
+}
+
+/** The 3×3 alignment matrix. A cell sets the horizontal and the vertical position together. */
+export function alignmentMatrix(c: Ctx, options: {
+  value: { x: Position; y: Position } | null; styles: (x: Position, y: Position) => Style[]; disabled: boolean;
+}) {
+  const { h } = c;
+  const cells = positions.flatMap(y => positions.map(x => ({ value: `${x} ${y}`, x, y })));
+  const name = (x: Position, y: Position) => `Align ${y === 'center' && x === 'center' ? 'center' : `${{ start: 'top', center: 'middle', end: 'bottom' }[y]} ${{ start: 'left', center: 'center', end: 'right' }[x]}`}`;
+  return ToggleGroup(h, {
+    key: 'alignment',
+    props: {
+      value: options.value ? [`${options.value.x} ${options.value.y}`] : [],
+      items: cells.map(cell => ({ value: cell.value })),
+      disabled: options.disabled,
+      loopFocus: true,
+    },
+    onEmit: ({ value }) => {
+      const cell = cells.find(entry => entry.value === value[0]);
+      return cell ? set(options.styles(cell.x, cell.y)) : undefined;
+    },
+    view: group => group.root(h.div.class('matrix').attr('aria-label', 'Alignment')).children(
+      cells.map(cell => tip(c, `alignment:${cell.value}`, name(cell.x, cell.y), tooltip => group.item({
+        element: tooltip.trigger(h.button.attr('aria-label', name(cell.x, cell.y))),
+        value: cell.value,
+      }).children(h.span.class('dot')))),
+    ),
+  });
+}
+
+/** A number with an icon that drags the value, stepper keys, and a unit. Mixed shows an empty field. */
+export function numberInput(c: Ctx, options: {
+  id: string; label: string; icon: IconNode; value: number | null; mixed?: boolean; unit?: string;
+  min?: number; max?: number; step?: number; styles: (value: number) => Style[]; disabled?: boolean;
+}) {
+  const { h } = c;
+  const field = `inspect-${options.id}`;
+  return NumberField(h, {
+    key: options.id,
+    props: {
+      value: options.mixed ? null : options.value, min: options.min, max: options.max, step: options.step ?? 1,
+      largeStep: (options.step ?? 1) * 10, locale: 'en-US', disabled: options.disabled,
+      format: { maximumFractionDigits: 2, useGrouping: false },
+    },
+    onEmit: {
+      Updated: ({ value }) => value === null ? undefined : set(options.styles(value)),
+      Committed: () => undefined,
+    },
+    view: number => number.root(h.div.class('number')).children(
+      // The scrub area is a span, which a Tooltip cannot use as its trigger. It shows the name with `title`.
+      number.scrubArea({ element: h.span.class('scrub').attrs({ title: options.label, 'aria-hidden': 'true' }) })
+        .children(icon(h, options.icon, { size: 14 }), number.scrubAreaCursor(h.span.class('scrub-cursor'))?.children(icon(h, options.icon, { size: 14 }))),
+      number.input(h.input.id(field).attrs({ 'aria-label': options.label, placeholder: options.mixed ? 'Mixed' : '' })),
+      options.unit && h.span.class('unit').children(options.unit),
+    ),
+  });
+}
+
+/** A section with a title and an add or remove action. Without a value it shows only the title and +. */
+export function optionalSection(c: Ctx, options: {
+  id: string; title: string; present: boolean; add: Style[]; remove: Style[]; children: () => Child;
+}) {
+  const { h } = c;
+  return h.section.class(options.present ? 'group' : 'group unset').attr('aria-label', options.title).children(
+    h.header(
+      h.h3(options.title),
+      options.present
+        ? iconAction(c, { id: `${options.id}:remove`, label: `Remove ${options.title.toLowerCase()}`, icon: Minus, styles: options.remove })
+        : iconAction(c, { id: `${options.id}:add`, label: `Add ${options.title.toLowerCase()}`, icon: Plus, styles: options.add }),
+    ),
+    options.present && options.children(),
+  );
+}
+
+/** A color swatch that opens the system color picker, and the hex value. */
+export function colorInput(c: Ctx, options: { id: string; label: string; hex: string | null; mixed?: boolean; styles: (hex: string) => Style[] }) {
+  const { h } = c;
+  return h.label.class('color').children(
+    h.input.attrs({ type: 'color', 'aria-label': options.label }).value(options.hex ?? '#000000')
+      .on('input', ({ value }) => set(options.styles(value))),
+    h.code(options.mixed ? 'Mixed' : options.hex ?? '—'),
+  );
+}

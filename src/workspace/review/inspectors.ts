@@ -7,8 +7,11 @@ const layeredLayers = [
   { name: 'Empty panel', question: 'What is the smallest panel we can start from?' },
   { name: 'Target', question: 'What will change, where, and at which widths?' },
   { name: 'Layout', question: 'Can the reviewer arrange the children without CSS names?' },
+  { name: 'Size', question: 'Does the element keep a fixed size, hug its contents, or fill its container?' },
+  { name: 'Appearance', question: 'Which visual properties does the element have, and which can the reviewer add?' },
+  { name: 'Text', question: 'Which type settings apply to an element with its own text?' },
   { name: 'Note and details', question: 'Where do intent and technical evidence go?' },
-] as const;
+] as const
 
 export const InspectorId = Schema.Literals(['fields', 'layered']);
 export type InspectorId = typeof InspectorId.Type;

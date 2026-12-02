@@ -12,8 +12,10 @@ export const propertyGroups: { name: string; properties: EditableProperty[] }[] 
     properties: [
       { name: 'display', label: 'Display', options: ['block', 'flex', 'grid', 'inline', 'inline-block', 'inline-flex', 'none'] },
       { name: 'flex-direction', label: 'Direction', options: ['row', 'column', 'row-reverse', 'column-reverse'] },
+      { name: 'flex-wrap', label: 'Wrap', options: ['nowrap', 'wrap'] },
       { name: 'align-items', label: 'Align items', options: ['stretch', 'start', 'center', 'end', 'baseline'] },
       { name: 'justify-content', label: 'Justify content', options: ['start', 'center', 'end', 'space-between', 'space-around'] },
+      { name: 'justify-items', label: 'Justify items', options: ['stretch', 'start', 'center', 'end'] },
       { name: 'gap', label: 'Gap' },
       { name: 'text-align', label: 'Text align', options: ['start', 'center', 'end', 'justify'] },
     ],
@@ -35,6 +37,7 @@ export const propertyGroups: { name: string; properties: EditableProperty[] }[] 
       { name: 'width', label: 'Width' },
       { name: 'max-width', label: 'Max width' },
       { name: 'height', label: 'Height' },
+      { name: 'flex-grow', label: 'Grow' },
     ],
   },
   {
@@ -51,9 +54,11 @@ export const propertyGroups: { name: string; properties: EditableProperty[] }[] 
     name: 'Fill and border',
     properties: [
       { name: 'background-color', label: 'Background' },
+      { name: 'border-style', label: 'Border style', options: ['none', 'solid', 'dashed', 'dotted'] },
       { name: 'border-width', label: 'Border width' },
       { name: 'border-color', label: 'Border color' },
       { name: 'border-radius', label: 'Corner radius' },
+      { name: 'opacity', label: 'Opacity' },
     ],
   },
 ];
