@@ -16,6 +16,7 @@ Terms:
 | `tests/previews/` | Playwright journeys on the development server. Command: `npm run test:previews`. |
 | `tests/visual/` | Playwright screenshot comparison, its summary reporter, and `screenshot.css`, which hides development controls and scrollbars. Command: `npm run test:visual`. |
 | `tests/production/` | Playwright checks of the production build. Command: `npm run test:previews:production`. |
+| `playwright.config.ts` | The development preview suite starts Vite on port 4174. Set `PREVIEW_PORT` to use another port, for example in a second worktree. |
 | `tests/support/` | Code shared by the Playwright suites: `browser.ts` with `test`, `expect`, and `waitForSettled`. |
 | `scripts/` | `visual-baseline.mjs` (baseline from a git ref) and `list-previews.mjs` (named preview paths). |
 | `src/workspace/` | Development tools: the launcher, the experience registry (`experiences.dev.ts`), the review board (`review/`), and the workspace bridge (`bridge.dev.ts`). |
