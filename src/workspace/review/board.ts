@@ -250,7 +250,7 @@ function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: 
   const group = groups.find(entry => entry.id === compare.variant) ?? groups[0];
   const path = !group.routeAt || group.routeAt(model.path) !== undefined ? model.path : '/';
   const config = {
-    path, css: '', texts: [], picking: false, link: null, selected: null, selectedPath: null, forced: null, request: null,
+    path, css: '', texts: [], picking: false, link: null, selected: null, selectedAdditional: false, selectedPath: null, forced: null, request: null,
   };
   const pane = (side: 'base' | 'candidate', label: string, base: string | null, commit: string | null) => {
     const src = base && frameUrl(base, group.entry, model.scenario, path);
@@ -653,7 +653,7 @@ const ReviewBoard = Html.component({
             const target = targets.find(entry => entry.variant === group.id);
             const targetSelector = target ? selectorFor(target.identity, model.scope.instances) : null;
             const linkable = focused && selected !== null && selected.variant !== group.id;
-            const tag = !focused ? ' · standby' : target ? ' · selected'
+            const tag = !focused ? ' · standby' : target ? (target.variant === selected?.variant ? ' · selected' : ' · selected · additional')
               : linkable ? (model.unlinkable.includes(group.id) ? ' · no matching element' : ' · click to select here too') : '';
             return h.figure.key(group.id).class('frame').children(
               h.figcaption(
@@ -676,6 +676,7 @@ const ReviewBoard = Html.component({
                         linked: Boolean(target), add: model.linkAll ? model.linkToken : null, token: model.linkToken,
                       } : null,
                       selected: targetSelector,
+                      selectedAdditional: Boolean(target && target.variant !== selected?.variant),
                       selectedPath: target?.path ?? null,
                       forced: targetSelector && model.scope.interaction !== 'base'
                         ? { selector: targetSelector, interaction: model.scope.interaction } : null,

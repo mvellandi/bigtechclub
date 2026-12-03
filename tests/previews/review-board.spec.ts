@@ -133,12 +133,18 @@ test('a click in another preview adds its matching element to the selection, and
   await linkLayer.click({ position: await middle() });
   await waitForSettled(page);
   await expect(pocketAtlas.locator(`${mina}[data-review-selected]`)).toHaveCount(1);
+  await expect(fieldQuest.locator(`${mina}[data-review-selected]`)).toHaveAttribute('data-review-selected', '');
+  await expect(pocketAtlas.locator(`${mina}[data-review-selected]`)).toHaveAttribute('data-review-selected', 'additional');
+  await expect(pocketAtlas.locator(`${mina}[data-review-selected]`)).toHaveCSS('outline-color', 'rgb(37, 99, 166)');
+  await expect(fieldQuest.locator(`${mina}[data-review-selected]`)).toHaveCSS('outline-color', 'rgb(228, 87, 46)');
   await expect(atlasCaption).toContainText('selected');
+  await expect(atlasCaption).toContainText('additional');
   await expect(page.getByLabel('Inspector')).toContainText('Field Quest and Pocket Atlas');
 
   await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('29px');
   await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe('29px');
   await expect.poll(() => style(pocketAtlas, mina, 'padding-top')).toBe('29px');
+  await expect(pocketAtlas.locator(`${mina}[data-review-selected]`)).toHaveAttribute('data-review-selected', 'additional');
   await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toContainText('→ 29px');
   await expect(page.getByRole('region', { name: 'Field Quest changes' })).toContainText('→ 29px');
 
@@ -1024,6 +1030,8 @@ test('All variants is disabled when no other focused preview has a matching elem
     await expect(page.locator('figcaption').filter({ hasText: 'Field Quest' })).toContainText('no matching element');
     await expect(page.locator('figcaption').filter({ hasText: 'Pocket Atlas' })).toContainText('no matching element');
     await expect(all).toBeDisabled();
+    await expect(all).toHaveAccessibleDescription('No matching element in another focused variant.');
+    await expect(all.locator('..')).toHaveAttribute('title', 'No matching element in another focused variant.');
   }
   await page.getByRole('button', { name: 'Select element' }).click();
   await room.locator('.rr-book-intro > p').click({ force: true });

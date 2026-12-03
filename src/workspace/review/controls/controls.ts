@@ -33,13 +33,13 @@ export const set = (styles: Style[]) => styles.length === 1
   : Message.StylesChanged({ styles });
 
 /** Wraps a trigger with a tooltip whose open state is the board's `hint`. */
-export function tip(c: ControlCtx, id: string, label: string, draw: (tooltip: TipParts) => Child) {
+export function tip(c: ControlCtx, id: string, label: string, draw: (tooltip: TipParts) => Child, nativeTitle = false) {
   const { h, model } = c;
   return Tooltip(h, {
     key: id,
     props: { open: model.hint === id, sideOffset: 6, delay: 400 },
     onEmit: { RequestedOpen: () => Message.HintOpened({ id }), RequestedClose: () => Message.HintClosed({ id }) },
-    view: tooltip => h.span.class('tip').children(
+    view: tooltip => h.span.class('tip').attr('title', nativeTitle ? label : undefined).children(
       draw(tooltip),
       tooltip.positioner(h.div.class('tip-positioner')).children(tooltip.popup(h.div.class('tip-popup')).children(label)),
     ),
@@ -47,7 +47,7 @@ export function tip(c: ControlCtx, id: string, label: string, draw: (tooltip: Ti
 }
 
 /** `selection` marks a pressed choice that covers only part of its value, for example some variants of All variants. */
-export interface Choice { value: string; label: string; icon: IconNode; selection?: 'this' | 'some' | 'all'; disabled?: boolean }
+export interface Choice { value: string; label: string; icon: IconNode; selection?: 'this' | 'some' | 'all'; disabled?: boolean; disabledReason?: string }
 
 /**
  * A row of icon buttons with one pressed value. `choose` returns the message for a chosen value.
@@ -64,14 +64,14 @@ export function iconChoices(c: ControlCtx, options: {
     props: { value: value && choices.some(choice => choice.value === value) ? [value] : [], items: choices.map(choice => ({ value: choice.value, disabled: Boolean(choice.disabled) })), disabled },
     onEmit: ({ value: next }) => next[0] !== undefined ? choose(next[0]) : reselect && value ? choose(value) : undefined,
     view: group => group.root(h.div.class('choices').attr('aria-label', label)).children(
-      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.label, tooltip => {
+      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.disabledReason ?? choice.label, tooltip => {
         const item = group.item({
-          element: tooltip.trigger(h.button.attrs({ 'aria-label': choice.label, 'data-selection': choice.selection })),
+          element: tooltip.trigger(h.button.attrs({ 'aria-label': choice.label, 'aria-description': choice.disabledReason, 'data-selection': choice.selection })),
           value: choice.value,
         });
         return (choice.selection === 'some' ? item.attr('aria-pressed', 'mixed') : item)
           .children(icon(h, choice.icon, { size: 16 }));
-      })),
+      }, Boolean(choice.disabledReason))),
     ),
   });
 }

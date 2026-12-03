@@ -20,6 +20,7 @@ const frameStyle = `
 #review-pick[data-mode="remove"] { cursor: pointer; }
 #review-pick[data-mode="none"] { cursor: not-allowed; }
 [data-review-selected]:not([data-review-force-focus]) { outline: 3px solid #e4572e !important; outline-offset: 2px; }
+[data-review-selected="additional"]:not([data-review-force-focus]) { outline-color: #2563a6 !important; }
 `;
 export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
 
@@ -73,6 +74,7 @@ export const FrameConfig = Schema.Struct({
     selector: Schema.String, text: Schema.NullOr(Schema.String), linked: Schema.Boolean, add: Schema.NullOr(Schema.Int), token: Schema.Int,
   })),
   selected: Schema.NullOr(Schema.String),
+  selectedAdditional: Schema.Boolean,
   /** The page of the selected element. It differs from `path` when the variant redirects, for example to its contents. */
   selectedPath: Schema.NullOr(Schema.String),
   /** The elements to show in a forced state. In Focus, the selection outline gives way to the focus ring. */
@@ -152,8 +154,8 @@ function selectionOf(element: Element): typeof Selection.Type {
   upsertStyle(doc, 'review-still', '*, *::before, *::after { transition: none !important; }');
   const marks = [...Object.values(forceAttribute), 'data-review-selected', 'data-review-hover'];
   const marked = marks.map(mark => {
-    const nodes = [...doc.querySelectorAll(`[${mark}]`)];
-    nodes.forEach(node => node.removeAttribute(mark));
+    const nodes = [...doc.querySelectorAll(`[${mark}]`)].map(node => ({ node, value: node.getAttribute(mark) ?? '' }));
+    nodes.forEach(({ node }) => node.removeAttribute(mark));
     return { mark, nodes };
   });
   const base = valuesOf(win, element, matches);
@@ -165,7 +167,7 @@ function selectionOf(element: Element): typeof Selection.Type {
   });
   const parentStyle = element.parentElement ? win.getComputedStyle(element.parentElement) : null;
   const parent = parentStyle ? { display: parentStyle.display, direction: parentStyle.flexDirection } : null;
-  marked.forEach(({ mark, nodes }) => nodes.forEach(node => node.setAttribute(mark, '')));
+  marked.forEach(({ mark, nodes }) => nodes.forEach(({ node, value }) => node.setAttribute(mark, value)));
   if (sheet) sheet.disabled = wasDisabled;
   // Apply the restored styles while transitions are still off, so the preview does not animate back.
   win.getComputedStyle(element).getPropertyValue('color');
@@ -309,12 +311,12 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       showDrafts();
       showLayer(config.path === null ? null : config.picking ? 'pick' : config.link ? (config.link.linked ? 'remove' : 'add') : null);
       if (!config.picking && !config.link) clearMarks(doc, 'data-review-hover');
-      const selection = JSON.stringify([config.selected, config.selectedPath, pathOf(win)]);
+      const selection = JSON.stringify([config.selected, config.selectedAdditional, config.selectedPath, pathOf(win)]);
       if (previousSelection !== selection) {
         previousSelection = selection;
         clearMarks(doc, 'data-review-selected');
         if (config.selected && pathOf(win) === config.selectedPath) {
-          doc.querySelectorAll(config.selected).forEach(node => node.setAttribute('data-review-selected', ''));
+          doc.querySelectorAll(config.selected).forEach(node => node.setAttribute('data-review-selected', config.selectedAdditional ? 'additional' : ''));
         }
       }
       const forced = config.forced && pathOf(win) === config.selectedPath ? config.forced : null;
