@@ -1,7 +1,7 @@
 {
   "title": "AI Engineering Atlas",
   "subtitle": "A field guide from a promising idea to a useful system.",
-  "description": "Follow one help-center assistant through five practical chapters: define the task, ground answers in evidence, design the workflow, evaluate behavior, and operate with care.",
+  "description": "Follow a help-center assistant through five practical chapters: define the task, ground answers in evidence, design the workflow, evaluate behavior, and operate with care.",
   "chapters": [
     {
       "slug": "frame",
