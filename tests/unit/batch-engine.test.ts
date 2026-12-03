@@ -1,7 +1,8 @@
-// Text batches end to end against a temporary git repository: Save text makes a candidate in the queue's own
-// worktree, and Verify commits it to main. No agent runs (model: specs/README.md).
+// Batches end to end against a temporary git repository: Save text makes a candidate in the queue's own
+// worktree, an agent batch gets a worktree at claim, and Verify commits the candidate to main. No agent or model
+// runs: a test function plays the worker (model: specs/README.md).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -9,6 +10,7 @@ import { batchEngine } from '../../src/workspace/review/queue/batch-engine.ts';
 import * as git from '../../src/workspace/review/queue/git-candidates.ts';
 import { scopeOf } from '../../src/workspace/review/queue/scopes.ts';
 import { openQueue } from '../../src/workspace/review/queue/store.ts';
+import { styleSubmission, variantOf } from '../support/queue-fixtures.ts';
 
 const quest = 'src/club-web/variants/field-quest/home.ts';
 const atlas = 'src/club-web/variants/pocket-atlas/home.ts';
@@ -47,7 +49,7 @@ beforeEach(() => {
   run('commit', '-qm', 'Initial');
   now = 1_000;
   store = openQueue(':memory:', () => now, 100);
-  engine = batchEngine({ root, store: () => store, worktrees: join(dir, 'worktrees') });
+  engine = batchEngine({ root, store: () => store, worktrees: join(dir, 'worktrees'), agentLeaseMs: 100 });
 });
 
 afterEach(() => {
@@ -200,4 +202,82 @@ test('one Save text for two variants makes one batch with one scope over both va
   expect((await engine.verify(batch, batch.candidate!)).status).toBe('integrated');
   expect(read(quest)).toContain('Trail notes');
   expect(read(atlas)).toContain('Trail notes');
+});
+
+/** Sends one queued style request to the agent: one agent batch on the current head. */
+function agentBatch(key = 'agent') {
+  const request = store.submit({ ...variantOf(styleSubmission, { key }), baseCommit: git.head(root) });
+  const [batch] = store.dispatch([{ scope: 'variant/club-web/field-quest', input: {
+    app: 'Club Web', variants: ['field-quest'], kind: 'style', requests: [{ id: request.id, revision: request.revision }],
+  } }], git.head(root));
+  return { request, batch };
+}
+
+test('an agent changes files in its own worktree; the queue freezes them, and Verify commits them', async () => {
+  const head = git.head(root);
+  const { request, batch } = agentBatch();
+  const work = await engine.claim(batch, 'test worker');
+  expect(work).toMatchObject({ batch: { status: 'claimed', attempt: 1 }, requests: [{ id: request.id, status: 'sent' }] });
+  expect(work.path).toBe(join(dir, 'worktrees', `${batch.id}-r1-a1`));
+  expect(readFileSync(join(work.path, quest), 'utf8')).toContain('Field notes');
+  expect(engine.workspace(batch)).toBe(work.path);
+
+  writeFileSync(join(work.path, quest), "export const title = 'Field notes';\nexport const gap = '28px';\n");
+  const reported = await engine.report(batch, work.token, 'Field Quest member card padding-top is 28px.');
+  expect(reported).toMatchObject({ status: 'candidate', files: [quest], reason: 'Field Quest member card padding-top is 28px.' });
+  expect(existsSync(work.path)).toBe(false);
+  expect(git.head(root)).toBe(head);
+  expect(read(quest)).not.toContain('gap');
+
+  expect((await engine.verify(batch, reported.candidate!)).status).toBe('integrated');
+  expect(read(quest)).toContain('gap');
+  const message = run('log', '-1', '--format=%B');
+  expect(message).toMatch(/^Review batch \(style, variant\/club-web\/field-quest\): 1 request for field-quest/);
+  expect(message).toContain(`Review-Request: ${request.id} r1`);
+});
+
+test('an agent edit outside the write scope is blocked; Block records the reason', async () => {
+  const { batch } = agentBatch();
+  const work = await engine.claim(batch, 'test worker');
+  writeFileSync(join(work.path, shared), "export const heading = 'Changed';\n");
+  expect(await engine.report(batch, work.token, 'Changed the heading.')).toMatchObject({ status: 'blocked', reason: expect.stringContaining(shared) });
+
+  const other = agentBatch('other').batch;
+  const second = await engine.claim(other, 'test worker');
+  expect(await engine.block(other, second.token, 'Needs a prop in src/ui/content.ts.'))
+    .toMatchObject({ status: 'blocked', reason: 'Needs a prop in src/ui/content.ts.' });
+  expect(existsSync(second.path)).toBe(false);
+});
+
+test('a late report after expiry and takeover is refused and leaves the new attempt alone', async () => {
+  const { batch } = agentBatch();
+  const late = await engine.claim(batch, 'w1');
+  writeFileSync(join(late.path, quest), "export const title = 'Late';\n");
+  now += 101;
+  const current = await engine.claim(batch, 'w2');
+  expect(current.path).toBe(join(dir, 'worktrees', `${batch.id}-r1-a2`));
+  // The takeover removed the expired attempt's worktree.
+  expect(existsSync(late.path)).toBe(false);
+  await expect(engine.report(batch, late.token, 'Late.')).rejects.toThrow(/inactive/);
+  expect(existsSync(current.path)).toBe(true);
+  writeFileSync(join(current.path, quest), "export const title = 'Current';\n");
+  expect(await engine.report(batch, current.token, 'Current.')).toMatchObject({ status: 'candidate', attempt: 2 });
+});
+
+test('Send again queues a new revision of an agent batch, unless one of its requests was edited', async () => {
+  const { request, batch } = agentBatch();
+  const work = await engine.claim(batch, 'test worker');
+  await engine.block(batch, work.token, 'Not now.');
+  expect(await engine.resubmit(batch)).toMatchObject({ status: 'queued', revision: 2, input: { requests: [{ id: request.id }] } });
+
+  const next = { ...batch, revision: 2 };
+  await engine.withdraw(next);
+  store.submit({ ...variantOf(styleSubmission, { key: 'edited' }), baseCommit: git.head(root), replaces: { id: request.id, revision: 1 } });
+  await expect(engine.resubmit(next)).rejects.toThrow(/edited/);
+});
+
+test('the queue applies a text batch itself; an agent cannot claim one', async () => {
+  const job = store.batches.create({ kind: 'text', scope: 'variant/club-web/field-quest', base: git.head(root), input: edit });
+  await expect(engine.claim(job, 'test worker')).rejects.toThrow(/text batch/);
+  expect(store.batches.get(job.id)?.status).toBe('queued');
 });

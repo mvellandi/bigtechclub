@@ -33,6 +33,3 @@ export function scopeOf(name: string): Scope {
   }
   throw new QueueError(`Unknown scope ${name}.`);
 }
-
-/** The app directory under src/ for an app name, for example "Club Web" → "club-web". */
-export const appDirectory = (app: string) => app.toLowerCase().replace(/\s+/g, '-');

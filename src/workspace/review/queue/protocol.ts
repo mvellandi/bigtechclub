@@ -10,9 +10,11 @@ export const Commit = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}(?:[a-f
 const NonEmpty = Schema.String.check(Schema.isPattern(/\S/));
 const Revision = Schema.Int.check(Schema.isGreaterThan(0));
 export const Reference = Schema.Struct({ id: NonEmpty, revision: Revision });
-export const Phase = Schema.Literals([
-  'proposed', 'queued', 'claimed', 'applied', 'stale', 'blocked', 'verified', 'rejected', 'withdrawn', 'superseded',
-]);
+/**
+ * Request statuses. A request is intake only: Send to agent puts a queued request into an agent batch (`sent`),
+ * and the batch decides the rest. `closed` is a request from before agent batches.
+ */
+export const Phase = Schema.Literals(['proposed', 'queued', 'sent', 'withdrawn', 'superseded', 'closed']);
 export const Draft = Schema.Struct({
   ...Change.fields,
   theme: Theme,
@@ -27,30 +29,32 @@ export const Submission = Schema.Struct({
   authorization: Schema.Literals(['reviewer', 'direct', 'proposal']),
   baseCommit: Commit,
   replaces: Schema.optionalKey(Reference),
+  /** A request for a shared change that a blocked variant batch needs (Request shared change). */
+  scope: Schema.optionalKey(Schema.Literal('shared')),
   app: NonEmpty,
   variant: NonEmpty,
   changes: Schema.Array(Draft).check(Schema.isMinLength(1)),
 });
 export type Submission = typeof Submission.Type;
-export const Evidence = Schema.Struct({
-  commit: Commit,
-  test: NonEmpty,
-  previews: Schema.Array(Schema.Struct({ variant: NonEmpty, url: NonEmpty, observation: NonEmpty })).check(Schema.isMinLength(1)),
-  pr: Schema.optionalKey(NonEmpty),
-});
-const Applied = Schema.Struct({ status: Schema.Literal('applied'), evidence: Evidence });
-const Unapplied = Schema.Struct({ status: Schema.Literals(['stale', 'blocked']), reason: NonEmpty });
-export const Report = Schema.Union([Applied, Unapplied]);
-export type Report = typeof Report.Type;
-export const RequestRecord = Schema.Struct({
-  ...Reference.fields,
-  submission: Submission,
-  status: Phase,
-  report: Schema.NullOr(Report),
-  reviewReason: Schema.NullOr(NonEmpty),
-  expiresAt: Schema.NullOr(Schema.Finite),
-});
+export const RequestRecord = Schema.Struct({ ...Reference.fields, submission: Submission, status: Phase });
 export type RequestRecord = typeof RequestRecord.Type;
+/** The kind of a change decides the procedure and the model (agents.json): a note asks in words, else style, else text. */
+export const RequestKind = Schema.Literals(['text', 'style', 'note']);
+export type RequestKind = typeof RequestKind.Type;
+export const changeKind = (change: Pick<Draft, 'style' | 'note'>): RequestKind =>
+  change.note?.trim() ? 'note' : change.style ? 'style' : 'text';
+/** The app directory under src/ for an app name, for example "Club Web" → "club-web". */
+export const appDirectory = (app: string) => app.toLowerCase().replace(/\s+/g, '-');
+/**
+ * The job of a request: its kind and write scope. Style and note change the variant. A text that reaches an agent
+ * has no exact edit (text-source.ts), so it may also change shared files.
+ */
+export function requestJob(submission: Submission) {
+  const kind = changeKind(submission.changes[0]);
+  const variant = `variant/${appDirectory(submission.app)}/${submission.variant}`;
+  const scope = submission.scope === 'shared' ? 'shared' : kind === 'text' ? `shared+${variant}` : variant;
+  return { kind, scope };
+}
 /** How a Save changes a text (text-source.ts). `request` means no exact edit fits: an agent must do it. */
 export const TextHandling = Schema.Literals(['own', 'shared', 'override', 'request']);
 /** One way to save a text: the files it writes and every variant whose text it changes. */
@@ -77,24 +81,36 @@ export const BatchEvent = Schema.Struct({
   head: Schema.NullOr(Commit), commit: Schema.NullOr(Commit), reason: Schema.NullOr(Schema.String),
 });
 export type BatchEvent = typeof BatchEvent.Type;
-/** A job whose candidate the reviewer verifies or rejects as one change. Today: one Save text edit. */
-export const BatchRecord = Schema.Struct({
-  ...BatchEvent.fields,
-  kind: Schema.Literal('text'), scope: NonEmpty, base: Commit, input: TextEdit,
+/** The requests of an agent batch: one kind, one write scope, one app. */
+export const AgentInput = Schema.Struct({
+  app: NonEmpty, variants: Schema.NonEmptyArray(NonEmpty), kind: RequestKind, requests: Schema.NonEmptyArray(Reference),
 });
+export type AgentInput = typeof AgentInput.Type;
+/**
+ * A job whose candidate the reviewer verifies or rejects as one change. A `text` batch is one Save text edit, which
+ * the queue applies. An `agent` batch holds requests that an agent applies in a worktree that the queue makes.
+ */
+export const BatchRecord = Schema.Union([
+  Schema.Struct({ ...BatchEvent.fields, kind: Schema.Literal('text'), scope: NonEmpty, base: Commit, input: TextEdit }),
+  Schema.Struct({ ...BatchEvent.fields, kind: Schema.Literal('agent'), scope: NonEmpty, base: Commit, input: AgentInput }),
+]);
 export type BatchRecord = typeof BatchRecord.Type;
 export const QueueView = Schema.Struct({
   commit: Commit,
-  /** Tested commits of applied requests that the checkout includes. */
-  included: Schema.Array(Commit),
-  /** Queued revisions (`id:revision`) already sent to the agent with Send to agent. */
-  sent: Schema.Array(NonEmpty),
   requests: Schema.Array(RequestRecord),
   batches: Schema.Array(BatchRecord),
 });
 export type QueueView = typeof QueueView.Type;
-/** The candidate preview that runs: the board loads its pages at `path`. */
-export const CandidateView = Schema.Struct({ id: NonEmpty, revision: Revision, candidate: Commit, path: NonEmpty });
+/** What a worker gets with its claim: it edits files in `path` only. */
+export const AgentWork = Schema.Struct({
+  batch: BatchRecord, token: NonEmpty, path: NonEmpty, requests: Schema.Array(RequestRecord),
+});
+export type AgentWork = typeof AgentWork.Type;
+/**
+ * The candidate preview that runs: the board loads its pages at `path`. `candidate` is null while a worker still
+ * changes the files: then the preview shows the worker's worktree.
+ */
+export const CandidateView = Schema.Struct({ id: NonEmpty, revision: Revision, candidate: Schema.NullOr(Commit), path: NonEmpty });
 export type CandidateView = typeof CandidateView.Type;
 
 export class QueueError extends Error {
@@ -116,6 +132,8 @@ export function decode<S extends Schema.Decoder<unknown>>(schema: S, input: unkn
 export function validateSubmission(submission: Submission) {
   const { app, variant, changes } = submission;
   if (new Set(changes.map(change => change.id)).size !== changes.length) throw new QueueError('Draft IDs must be unique.');
+  if (new Set(changes.map(changeKind)).size !== 1) throw new QueueError('A request has one kind of change: text, style, or note.');
+  if (submission.scope === 'shared' && changeKind(changes[0]) !== 'note') throw new QueueError('A shared change request is a note.');
   for (const change of changes) {
     const { id, style, text, note, element, scope, viewport, path } = change;
     if (!id || !Number.isFinite(Date.parse(change.updatedAt)) || change.app !== app || change.variant !== variant ||
@@ -131,12 +149,19 @@ export function validateSubmission(submission: Submission) {
 
 export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('history') }),
+  /** The queued agent batches with their requests. */
   Schema.Struct({ type: Schema.Literal('list') }),
   Schema.Struct({ type: Schema.Literal('submit'), submission: Submission }),
-  Schema.Struct({ type: Schema.Literal('claim'), ref: Reference }),
+  /** Withdraws a proposed or queued request. A sent request closes with its batch. */
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
-  /** Sends the waiting queued requests to the agent as one batch. */
+  /** Send to agent: puts the waiting requests into agent batches, one per kind and write scope. */
   Schema.Struct({ type: Schema.Literal('dispatch') }),
+  /** A worker claims a queued agent batch. The answer names the worktree where the worker changes files. */
+  Schema.Struct({ type: Schema.Literal('claimBatch'), ref: Reference, worker: NonEmpty }),
+  /** The worker is done: the queue freezes the worktree as the candidate. `note` tells the reviewer what changed. */
+  Schema.Struct({ type: Schema.Literal('reportBatch'), ref: Reference, token: NonEmpty, note: NonEmpty }),
+  /** The worker cannot make a candidate, for example because the change needs a shared file. */
+  Schema.Struct({ type: Schema.Literal('blockBatch'), ref: Reference, token: NonEmpty, reason: NonEmpty }),
   /** Where a text is and the ways a Save can change it in the selected variants. Reads the checkout only. */
   Schema.Struct({ type: Schema.Literal('planText'), app: NonEmpty, variants: Schema.NonEmptyArray(NonEmpty), before: NonEmpty }),
   /** Makes a text batch: the queue applies the edit in its own worktree (see text-source.ts). Verify commits it. */
@@ -152,15 +177,6 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('closeCandidate') }),
   /** Every event of one batch: its ledger. */
   Schema.Struct({ type: Schema.Literal('ledger'), id: NonEmpty }),
-  Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),
-  Schema.Struct({
-    type: Schema.Literal('review'),
-    ref: Reference,
-    review: Schema.Union([
-      Schema.Struct({ status: Schema.Literal('verified'), commit: Commit }),
-      Schema.Struct({ status: Schema.Literal('rejected'), reason: NonEmpty }),
-    ]),
-  }),
 ]);
 export type Operation = typeof Operation.Type;
 

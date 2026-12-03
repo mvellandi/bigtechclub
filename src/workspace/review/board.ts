@@ -22,7 +22,7 @@ import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
 import { batchStatus, closedBatchStatuses, currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
-import { BatchRecord, CandidateView, Commit, Reference, TextEdit, TextOption, queueChangedEvent } from './queue/protocol';
+import { BatchRecord, CandidateView, Commit, Reference, TextEdit, TextOption, changeKind, queueChangedEvent } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -67,8 +67,10 @@ function submissionOf(model: Board, entries: readonly Change[]) {
   const changes = entries.map(snapshot);
   if (changes.some(change => !change)) return { status: 'A change has no source commit. Select its element again, then submit.', sets: [] };
   const drafts = changes.filter(change => change !== null);
-  const sets = [...new Set(drafts.map(change => change.variant))].map(id => {
-    const set = drafts.filter(change => change.variant === id);
+  // One request per variant and kind (text, style, note), so that each request has one procedure and one write scope.
+  const keys = [...new Set(drafts.map(change => JSON.stringify([change.variant, changeKind(change)])))];
+  const sets = keys.map(key => {
+    const set = drafts.filter(change => JSON.stringify([change.variant, changeKind(change)]) === key);
     return { changes: set, existing: currentRequest(queue.requests, set) };
   });
   return { status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…', sets };
@@ -133,13 +135,19 @@ const closeCandidate = Command.make('CloseReviewCandidate', {}, () =>
     onFailure: () => Component.noop,
   })));
 
-/** Ends the comparison when its batch closes, or gets a new revision or candidate. */
+/**
+ * Ends the comparison when its batch closes, or gets a new revision or candidate. A comparison of an agent's
+ * worktree (no candidate yet) switches to the frozen candidate when the agent reports.
+ */
 function keepCompare(model: Board) {
   const { compare } = model;
   if (!compare || !model.queue) return { model, commands: [] };
   const batch = model.queue.batches.find(batch => batch.id === compare.ref.id);
-  if (batch && batch.revision === compare.ref.revision && batch.candidate === compare.candidate && !closedBatchStatuses.includes(batch.status)) {
-    return { model, commands: [] };
+  if (batch && batch.revision === compare.ref.revision && !closedBatchStatuses.includes(batch.status)) {
+    if (compare.candidate === null ? batch.status === 'claimed' : batch.candidate === compare.candidate) return { model, commands: [] };
+    if (compare.candidate === null && batch.candidate !== null && batch.status !== 'queued') {
+      return { model: { ...model, compare: { ...compare, candidate: batch.candidate, path: null, error: null } }, commands: [openCandidate.make({ ref: compare.ref })] };
+    }
   }
   return { model: { ...model, compare: null }, commands: [closeCandidate.make({})] };
 }
@@ -559,14 +567,14 @@ const ReviewBoard = Html.component({
     QueueChanged: ($) => $.run(QueueCommand.make({ action: { type: 'sync' } })),
     SendToAgent: ($) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: 'dispatch' } })),
-    ReviewRequest: ($, { ref, status }) => {
-      if ($.model.queueBusy) return $.model;
-      const commit = $.model.viewedCommit;
-      const request = $.model.queue?.requests.find(request => request.id === ref.id && request.revision === ref.revision);
-      const showingDraftStyles = $.model.showChanges && unsubmitted($.model.changes, $.model.queue).some(change => (change.variant === request?.submission.variant && change.style) || change.text);
-      if (status === 'verified' && (showingDraftStyles || !commit || commit !== $.model.queue?.commit)) return $.model;
+    RequestSharedChange: ($, { ref }) => {
+      const { queue } = $.model;
+      const batch = queue?.batches.find(batch => batch.id === ref.id && batch.revision === ref.revision);
+      const request = batch?.kind === 'agent' && queue?.requests.find(request =>
+        request.id === batch.input.requests[0].id && request.revision === batch.input.requests[0].revision);
+      if ($.model.queueBusy || !queue || !batch || !request) return $.model;
       return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
-        action: status === 'verified' && commit ? { type: 'verify', ref, commit } : { type: 'reject', ref },
+        action: { type: 'shared', baseCommit: queue.commit, request, reason: batch.reason ?? 'The change needs a shared file.' },
       }));
     },
     QueueUpdated: ($, { queue, status, place }) => {

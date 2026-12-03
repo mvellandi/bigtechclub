@@ -106,7 +106,7 @@ export function reviewQueuePlugin(root: string): Plugin {
         });
       }, 2000);
       mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const engine = batchEngine({ root, store, worktrees: join(directory, 'worktrees'),
+      const engine = batchEngine({ root, store, worktrees: join(directory, 'worktrees'), releasing: candidates.release,
         ...(!memory && process.env.BIGTECHCLUB_TEST_INTEGRATION !== '1' ? { checks: integrationChecks(root, directory) } : {}),
       });
       // Before Vite's own middleware, so the candidate's pages and modules come from its server.
@@ -119,6 +119,9 @@ export function reviewQueuePlugin(root: string): Plugin {
           saveText: async edit => {
             textWrites(root, edit);
             throw new QueueError('The test queue does not make batches.', 409);
+          },
+          claim: async () => {
+            throw new QueueError('The test queue does not give out worktrees.', 409);
           },
         } : engine,
         changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),

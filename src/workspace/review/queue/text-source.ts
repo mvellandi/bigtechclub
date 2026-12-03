@@ -8,8 +8,7 @@
 //   request   no exact edit fits; an agent must do it (Request change).
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { QueueError, type TextEdit, type TextOption } from './protocol.ts';
-import { appDirectory } from './scopes.ts';
+import { QueueError, appDirectory, type TextEdit, type TextOption } from './protocol.ts';
 
 const extensions = ['.ts', '.json'];
 

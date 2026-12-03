@@ -1,10 +1,12 @@
-// Runs text batches through the job protocol (model: specs/README.md). The queue is the worker for a
-// text batch: it applies the edit with text-source.ts in its own worktree, so no agent runs. Verify then
+// Runs batches through the job protocol (model: specs/README.md). The queue is the worker for a text batch:
+// it applies the edit with text-source.ts in its own worktree, so no agent runs. An agent batch gets a worktree
+// from the queue at claim; the agent changes files there and reports, and the queue freezes the tree. Verify then
 // prepares, integrates, and records the candidate. Each step is a store transition, so a crash between the
 // git write and the record is repaired by repeating Verify.
+import { existsSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import * as git from './git-candidates.ts';
-import { QueueError, type BatchRecord, type TextEdit } from './protocol.ts';
+import { QueueError, type AgentWork, type BatchRecord, type TextEdit } from './protocol.ts';
 import type { openQueue } from './store.ts';
 import { scopeOf, type Scope } from './scopes.ts';
 import { planText, saveText, textWrites } from './text-source.ts';
@@ -15,22 +17,34 @@ type Ref = { id: string; revision: number };
 export const candidateRef = (batch: BatchRecord) => `refs/review/candidates/${batch.id}/${batch.revision}-${batch.attempt}`;
 export const integrationRef = (batch: BatchRecord) => `refs/review/integrations/${batch.id}/${batch.revision}`;
 
-function message(batch: BatchRecord, title: string) {
-  return `${title}\n\nJob: ${batch.id} r${batch.revision}\nScope: ${batch.scope}\n`;
+const textTitle = (edit: TextEdit) => `Review text (${edit.variants.join(', ')}, ${edit.handling}): "${edit.before}" → "${edit.after}"`;
+
+function message(batch: BatchRecord) {
+  if (batch.kind === 'text') return `${textTitle(batch.input)}\n\nJob: ${batch.id} r${batch.revision}\nScope: ${batch.scope}\n`;
+  const { kind, variants, requests } = batch.input;
+  const count = `${requests.length} ${requests.length === 1 ? 'request' : 'requests'}`;
+  return `Review batch (${kind}, ${batch.scope}): ${count} for ${variants.join(', ')}\n\n` +
+    `Job: ${batch.id} r${batch.revision}\nScope: ${batch.scope}\n` +
+    requests.map(request => `Review-Request: ${request.id} r${request.revision}\n`).join('');
 }
 
-const textTitle = (edit: TextEdit) => `Review text (${edit.variants.join(', ')}, ${edit.handling}): "${edit.before}" → "${edit.after}"`;
+/** The worktree of one attempt. A late worker of an older attempt can never touch the current one. */
+const attemptName = (batch: BatchRecord) => `${batch.id}-r${batch.revision}-a${batch.attempt}`;
 
 export function batchEngine(options: {
   root: string;
   store: () => Store;
   /** Directory for the queue's own worktrees, outside the checkout. */
   worktrees: string;
+  /** How long an agent may hold a claim. Default: 2 h. */
+  agentLeaseMs?: number;
+  /** Runs before the queue removes an agent worktree, for example to stop a preview of it. */
+  releasing?: (path: string) => void;
   /** Checks on the integration commit. Returns a reason when a check fails. */
   checks?: (input: { head: string; commit: string; files: readonly string[] }) => string | null | Promise<string | null>;
   scope?: (name: string) => Scope;
 }) {
-  const { root, store, worktrees } = options;
+  const { root, store, worktrees, agentLeaseMs = 2 * 60 * 60_000, releasing = () => {} } = options;
   const scope = options.scope ?? scopeOf;
   const checks = options.checks ?? (() => null);
   let queue = Promise.resolve();
@@ -44,7 +58,8 @@ export function batchEngine(options: {
   /** The queue as worker: claim, apply the edit at the base in a new worktree, freeze, report. */
   function applyText(batch: BatchRecord) {
     const { batch: claimed, token } = store().batches.claim(batch, 'queue');
-    const path = join(worktrees, `${claimed.id}-${claimed.attempt}`);
+    if (claimed.kind !== 'text') throw new QueueError('Only a text batch is applied by the queue.', 409);
+    const path = join(worktrees, attemptName(claimed));
     git.addWorktree(root, path, claimed.base);
     try {
       try {
@@ -52,11 +67,88 @@ export function batchEngine(options: {
       } catch (error) {
         return store().batches.block(claimed, token, error instanceof Error ? error.message : String(error));
       }
-      const candidate = git.freeze(root, path, claimed.base, candidateRef(claimed), message(claimed, textTitle(claimed.input)));
+      const candidate = git.freeze(root, path, claimed.base, candidateRef(claimed), message(claimed));
       return store().batches.report(claimed, token, candidate, scope(claimed.scope).write);
     } finally {
       git.removeWorktree(root, path);
     }
+  }
+
+  function removeAttempt(path: string) {
+    releasing(path);
+    git.removeWorktree(root, path);
+    rmSync(path, { recursive: true, force: true });
+  }
+
+  /** Removes the worktrees of attempts that no longer hold a claim: expired, taken over, or from an earlier process. */
+  function sweep() {
+    if (!existsSync(worktrees)) return;
+    const current = new Set(store().batches.list().filter(batch => batch.status === 'claimed').map(attemptName));
+    for (const name of readdirSync(worktrees)) if (!current.has(name)) removeAttempt(join(worktrees, name));
+    git.pruneWorktrees(root);
+  }
+
+  /** The worktree of the batch's current claim, if an agent holds it. */
+  function workspace(ref: Ref) {
+    const batch = store().batches.get(ref.id);
+    if (batch?.kind !== 'agent' || batch.status !== 'claimed' || batch.revision !== ref.revision) return null;
+    const path = join(worktrees, attemptName(batch));
+    return existsSync(path) ? path : null;
+  }
+
+  /** An agent claims a batch. The queue makes the attempt's worktree from the base; the agent edits files there only. */
+  function claimAgent(ref: Ref, worker: string): AgentWork {
+    sweep();
+    const { batch, token } = store().batches.claim(ref, worker, agentLeaseMs);
+    if (batch.kind !== 'agent') {
+      store().batches.release(ref);
+      throw new QueueError('The queue applies a text batch itself.', 409);
+    }
+    const path = join(worktrees, attemptName(batch));
+    try {
+      git.addWorktree(root, path, batch.base);
+      symlinkSync(join(root, 'node_modules'), join(path, 'node_modules'), 'dir');
+    } catch (error) {
+      removeAttempt(path);
+      store().batches.release(ref);
+      throw error;
+    }
+    const queue = store();
+    return { batch, token, path, requests: batch.input.requests.map(request => queue.get(request)) };
+  }
+
+  /** The agent is done. The queue checks the claim, freezes the attempt's worktree, and records the candidate. */
+  function reportAgent(ref: Ref, token: string, note: string) {
+    const batch = store().batches.requireClaim(ref, token);
+    const path = join(worktrees, attemptName(batch));
+    try {
+      const candidate = git.freeze(root, path, batch.base, candidateRef(batch), message(batch));
+      return store().batches.report(ref, token, candidate, scope(batch.scope).write, note);
+    } finally {
+      removeAttempt(path);
+    }
+  }
+
+  function blockAgent(ref: Ref, token: string, reason: string) {
+    const batch = store().batches.requireClaim(ref, token);
+    try {
+      return store().batches.block(ref, token, reason);
+    } finally {
+      removeAttempt(join(worktrees, attemptName(batch)));
+    }
+  }
+
+  /** A new revision of the batch on the current main. An agent batch needs every request to be current. */
+  function resubmit(ref: Ref) {
+    const batch = store().batches.get(ref.id);
+    if (batch?.kind === 'agent') {
+      const queue = store();
+      if (batch.input.requests.some(request => queue.list().some(record => record.id === request.id && record.revision > request.revision))) {
+        throw new QueueError('A request of this batch was edited. Withdraw the batch.', 409);
+      }
+      return queue.batches.resubmit(ref, git.head(root));
+    }
+    return applyText(store().batches.resubmit(ref, git.head(root)));
   }
 
   /** Applies the accepted change to the current head and runs the checks: prepared, stale, or failed. */
@@ -64,7 +156,7 @@ export function batchEngine(options: {
     const batch = store().batches.get(ref.id)!;
     const result = git.prepare(root, {
       base: batch.base, candidate: batch.candidate!, files: batch.files, check: scope(batch.scope).check,
-      message: message(batch, textTitle(batch.input)), ref: integrationRef(batch),
+      message: message(batch), ref: integrationRef(batch),
     });
     if (result.status === 'stale') return store().batches.prepared(ref, result);
     // This invariant applies even when a caller supplies additional integration checks.
@@ -127,7 +219,11 @@ export function batchEngine(options: {
     }),
     reject: (ref: Ref) => serial(() => store().batches.reject(ref)),
     withdraw: (ref: Ref) => serial(() => store().batches.withdraw(ref)),
-    resubmit: (ref: Ref) => serial(() => applyText(store().batches.resubmit(ref, git.head(root)))),
+    resubmit: (ref: Ref) => serial(() => resubmit(ref)),
+    claim: (ref: Ref, worker: string) => serial(() => claimAgent(ref, worker)),
+    report: (ref: Ref, token: string, note: string) => serial(() => reportAgent(ref, token, note)),
+    block: (ref: Ref, token: string, reason: string) => serial(() => blockAgent(ref, token, reason)),
+    workspace,
     /** The single steps, for model replay. */
     steps: { applyText, prepareOnce, integrateOnce, finish },
   };

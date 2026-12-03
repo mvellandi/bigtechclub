@@ -16,8 +16,8 @@ const Action = Schema.Union([
   Schema.Struct({ type: Schema.Literal('authorize'), request: RequestRecord }),
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
   Schema.Struct({ type: Schema.Literal('dispatch') }),
-  Schema.Struct({ type: Schema.Literal('verify'), ref: Reference, commit: Commit }),
-  Schema.Struct({ type: Schema.Literal('reject'), ref: Reference }),
+  /** Request shared change: a note request in the shared scope, for a variant batch that is blocked on a shared file. */
+  Schema.Struct({ type: Schema.Literal('shared'), baseCommit: Commit, request: RequestRecord, reason: Schema.String }),
   Schema.Struct({ type: Schema.Literals(['verifyBatch', 'rejectBatch', 'withdrawBatch', 'resubmitBatch']), ref: Reference, candidate: Schema.NullOr(Commit) }),
 ]);
 
@@ -42,13 +42,23 @@ function sameDraft(change: Change, recorded: Draft) {
 
 export function currentRequest(requests: readonly RequestRecord[], changes: readonly Draft[]) {
   const first = changes[0];
-  return requests.find(request => request.status !== 'superseded' && request.status !== 'verified' &&
-    request.status !== 'proposed' && request.submission.app === first.app && request.submission.variant === first.variant &&
+  return requests.find(request => (request.status === 'queued' || request.status === 'sent') &&
+    request.submission.app === first.app && request.submission.variant === first.variant &&
     request.submission.changes.some(saved => changes.some(change => change.id === saved.id))) ?? null;
 }
 
-/** Statuses after which a request no longer needs the reviewer or the agent. */
-export const closedStatuses: readonly RequestRecord['status'][] = ['verified', 'rejected', 'withdrawn', 'superseded'];
+/** The agent batch that holds the request revision. */
+export function batchOfRequest(batches: readonly BatchRecord[], request: RequestRecord) {
+  return batches.find(batch => batch.kind === 'agent' &&
+    batch.input.requests.some(ref => ref.id === request.id && ref.revision === request.revision)) ?? null;
+}
+
+/** Tells whether a request no longer needs the reviewer or the agent: withdrawn, replaced, or its batch is closed. */
+export function requestClosed(view: QueueView, request: RequestRecord) {
+  if (request.status !== 'sent') return ['withdrawn', 'superseded', 'closed'].includes(request.status);
+  const batch = batchOfRequest(view.batches, request);
+  return batch !== null && closedBatchStatuses.includes(batch.status);
+}
 
 function holds(request: RequestRecord, change: Change) {
   return request.submission.app === change.app && request.submission.variant === change.variant &&
@@ -68,16 +78,17 @@ export function unsubmitted(changes: readonly Change[], queue: QueueView | null,
 /** Statuses after which a batch no longer needs the reviewer. */
 export const closedBatchStatuses: readonly BatchRecord['status'][] = ['integrated', 'rejected', 'withdrawn'];
 
-/** Tells whether a text draft is the edit of this batch. */
+/** Tells whether a text draft is the edit of this Save text batch. */
 export function inBatch(batch: BatchRecord, change: Change) {
+  if (batch.kind !== 'text') return false;
   const { input } = batch;
   return Boolean(change.text) && change.app === input.app && change.text!.before === input.before && change.text!.after === input.after &&
     input.variants.includes(change.variant);
 }
 
-/** Removes the stored drafts of verified, rejected, and withdrawn requests and batches. Their records stay in the queue. */
+/** Removes the stored drafts of closed requests and batches. Their records stay in the queue. */
 export function retireClosed(changes: readonly Change[], view: QueueView) {
-  const closed = view.requests.filter(request => ['verified', 'rejected', 'withdrawn'].includes(request.status));
+  const closed = view.requests.filter(request => request.status !== 'superseded' && requestClosed(view, request));
   const batches = view.batches.filter(batch => closedBatchStatuses.includes(batch.status));
   return changes.filter(change => !closed.some(request => holds(request, change)) && !batches.some(batch => inBatch(batch, change)));
 }
@@ -123,22 +134,24 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
         await post({ type: 'withdraw', ref: action.ref });
         status = 'Request withdrawn. It is in History.';
       } else if (action.type === 'dispatch') {
-        const { sent } = decode(Schema.Struct({ sent: Schema.Int }), await post({ type: 'dispatch' }));
-        status = `Sent ${sent} ${sent === 1 ? 'request' : 'requests'} to the agent as one batch.`;
-      } else if (action.type === 'verify') {
-        await post({ type: 'review', ref: action.ref, review: { status: 'verified', commit: action.commit } });
-        status = 'Request verified.';
+        const { requests, batches } = decode(Schema.Struct({ requests: Schema.Int, batches: Schema.Int }), await post({ type: 'dispatch' }));
+        status = `Sent ${requests} ${requests === 1 ? 'request' : 'requests'} to the agent as ${batches} ${batches === 1 ? 'batch' : 'batches'}.`;
+      } else if (action.type === 'shared') {
+        const { request, reason, baseCommit } = action;
+        const [first] = request.submission.changes;
+        const note = `Add the shared change that this request needs: ${reason}` + (first.note ? ` Request: ${first.note}` : '');
+        const { key: _key, replaces: _replaces, ...input } = request.submission;
+        const submission = await withRetryKey({
+          ...input, baseCommit, authorization: 'reviewer', scope: 'shared',
+          changes: [{ ...first, id: crypto.randomUUID(), updatedAt: new Date().toISOString(), style: null, text: null, note }],
+        });
+        await post({ type: 'submit', submission });
+        status = 'Shared change requested. Send it to the agent, then apply the blocked batch again.';
       } else if (action.type === 'verifyBatch' || action.type === 'rejectBatch' || action.type === 'withdrawBatch' || action.type === 'resubmitBatch') {
         const batch = decode(BatchRecord, action.type === 'verifyBatch'
           ? await post({ type: action.type, ref: action.ref, candidate: action.candidate! })
           : await post({ type: action.type, ref: action.ref }));
         status = batchStatus(batch);
-      } else if (action.type === 'reject') {
-        const reason = window.prompt('Why are you rejecting this result?')?.trim();
-        if (reason) {
-          await post({ type: 'review', ref: action.ref, review: { status: 'rejected', reason } });
-          status = 'Request rejected.';
-        }
       }
       const queue = decode(QueueView, await post({ type: 'history' }));
       const saved = loadChanges();
@@ -156,11 +169,11 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
 export function batchStatus(batch: BatchRecord) {
   const commit = batch.commit?.slice(0, 7);
   switch (batch.status) {
-    case 'candidate': return 'The text batch is ready. Verify or reject it under Requests.';
-    case 'integrated': return `Text committed (${commit}).`;
+    case 'candidate': return 'The batch is ready. Compare, then verify or reject it under Requests.';
+    case 'integrated': return `Committed (${commit}).`;
     case 'prepared': return batch.reason ? `Not committed yet: ${batch.reason}` : 'Not committed yet. Verify again.';
-    case 'stale': case 'failed': case 'blocked': return `Text batch ${batch.status}: ${batch.reason ?? ''}`.trim();
-    default: return `Text batch ${batch.status}.`;
+    case 'stale': case 'failed': case 'blocked': return `Batch ${batch.status}: ${batch.reason ?? ''}`.trim();
+    default: return `Batch ${batch.status}.`;
   }
 }
 

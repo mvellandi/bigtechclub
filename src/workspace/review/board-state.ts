@@ -79,11 +79,12 @@ export const Board = Schema.Struct({
   queueBusy: Schema.Boolean,
   queueStatus: Schema.String,
   /**
-   * The text batch whose candidate the frames show next to the accepted base, in one variant, with drafts off.
+   * The batch whose candidate the frames show next to the accepted base, in one variant, with drafts off.
    * `path` is where the board's server serves the candidate. It is null while the candidate preview starts.
+   * `candidate` is null while an agent works: then the candidate pane shows the agent's worktree.
    */
   compare: Schema.NullOr(Schema.Struct({
-    ref: Reference, candidate: Schema.String, variant: Schema.String, path: Schema.NullOr(Schema.String), error: Schema.NullOr(Schema.String),
+    ref: Reference, candidate: Schema.NullOr(Schema.String), variant: Schema.String, path: Schema.NullOr(Schema.String), error: Schema.NullOr(Schema.String),
   })),
   /** The checkout commit that the previews show. It follows the queue's commit after a merge. */
   viewedCommit: Schema.NullOr(Schema.String),

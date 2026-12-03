@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { Story } from 'effect/ui/testing';
 import { type FrameLocator, type Page } from '@playwright/test';
 import type { Operation, QueueView, RequestRecord } from '../../src/workspace/review/queue/protocol';
+import { sendQueueOperation } from '../../src/workspace/review/queue/client';
 import { MemberCard } from '../../src/ui/content';
 import { programActions as actionsFor } from '../../src/club-web/state-actions';
 import { defaultCopy, programTabs } from '../../src/pages/copy';
@@ -379,8 +380,33 @@ function queueCli<T>(baseURL: string, type: Operation['type'], input?: unknown, 
   return JSON.parse(expectedExit ? result.stderr : result.stdout);
 }
 
+/** The queued requests, newest first. */
+const queued = (base: string) => queueCli<QueueView>(base, 'history').requests.filter(request => request.status === 'queued');
+
+/**
+ * Sends the waiting requests to the agent, then withdraws the agent batch that holds the request. The test queue
+ * gives out no worktrees, so no agent can claim the batch.
+ */
+async function sendAndWithdraw(base: string, request: RequestRecord) {
+  await sendQueueOperation(base, { type: 'dispatch' });
+  const batch = queueCli<QueueView>(base, 'history').batches.find(batch => batch.kind === 'agent' &&
+    batch.input.requests.some(ref => ref.id === request.id && ref.revision === request.revision))!;
+  await sendQueueOperation(base, { type: 'withdrawBatch', ref: { id: batch.id, revision: batch.revision } });
+}
+
+/** Opens History and the request with the text, inside its withdrawn batch. */
+async function historyRequest(page: Page, text: string) {
+  const history = page.getByRole('region', { name: 'Request history' });
+  const summary = history.locator('details').first();
+  if (!await summary.evaluate(element => element.hasAttribute('open'))) await summary.locator('summary').first().click();
+  const batch = history.locator('details.batch').filter({ hasText: text }).last();
+  await batch.locator('summary').first().click();
+  const request = batch.locator('details.request').filter({ hasText: text });
+  await request.locator('summary').click();
+  return request;
+}
+
 const fieldDirectory = '/club-web/?variant=field-quest#/members';
-const atlasDirectory = '/club-web/#/members';
 const draftGroup = 'Field Quest changes';
 const fieldRequests = 'Field Quest requests';
 
@@ -434,14 +460,13 @@ async function readTarget(page: Page, change: RequestRecord['submission']['chang
   }, change.style!.property);
 }
 
-test('the local queue moves a revised phone draft from board to CLI and back for verification', async ({ page, context, baseURL }, testInfo) => {
+test('a revised phone draft replaces its queued request, and Send to agent puts it into an agent batch', async ({ page, baseURL }) => {
   const base = baseURL!;
   const desired = '29px';
-  const ref = ({ id, revision }: RequestRecord) => ({ id, revision });
   await page.goto(board + '&path=/members');
   await phoneDraft(page, '27px');
   await submitDraft(page, 1);
-  const [first] = queueCli<RequestRecord[]>(base, 'list');
+  const [first] = queued(base);
   expect(first.submission.changes).toHaveLength(1);
   expect(first.submission.changes[0]).toMatchObject({
     url: fieldDirectory, theme: 'light', routeId: 'members', viewport: { width: 390, height: 844 },
@@ -449,141 +474,36 @@ test('the local queue moves a revised phone draft from board to CLI and back for
     element: { reviewKey: 'mina-rao', state: null },
   });
   expect(queueCli<RequestRecord>(base, 'submit', { submission: first.submission })).toEqual(first);
-  const obsolete = queueCli<{ token: string }>(base, 'claim', { ref: ref(first) });
 
   await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill(desired);
   await waitForSettled(page);
   await submitDraft(page, 2);
-  const [current] = queueCli<RequestRecord[]>(base, 'list');
+  const [current] = queued(base);
   expect(current).toMatchObject({ id: first.id, revision: 2 });
-  const result = queueCli<{ error: string }>(base, 'report', {
-    ref: ref(first), token: obsolete.token, report: { status: 'blocked', reason: 'Obsolete result.' },
-  }, 1);
-  expect(result.error).toContain('obsolete');
-  const { token } = queueCli<{ token: string }>(base, 'claim', { ref: ref(current) });
-  const [change] = current.submission.changes;
-  expect(change.style?.after).toBe(desired);
-  const property = change.style!.property;
+  expect(current.submission.changes[0].style?.after).toBe(desired);
 
-  const checks = [
-    { variant: 'field-quest', url: change.url, width: 390, height: 844, selector: mina, name: 'Target card' },
-    { variant: 'field-quest', url: change.url, width: 390, height: 844, selector: luca, name: 'Adjacent card' },
-    { variant: 'field-quest', url: change.url, width: 1280, height: 800, selector: mina, name: 'Target at desktop width' },
-    { variant: 'pocket-atlas', url: atlasDirectory, width: 390, height: 844, selector: mina, name: 'Corresponding Pocket Atlas card' },
-  ];
-  const previews = await Promise.all(checks.map(async ({ variant, url, width, height, selector, name }, index) => {
-    const preview = await context.newPage();
-    await preview.setViewportSize({ width, height });
-    await preview.goto(url);
-    await waitForSettled(preview);
-    const target = preview.locator(selector);
-    const computed = () => target.evaluate((node, property) => getComputedStyle(node).getPropertyValue(property), property);
-    const before = await computed();
-    if (index === 0) {
-      expect(await readTarget(preview, change)).toEqual({
-        owner: change.element.source?.instancePath, computed: change.style!.before, drafts: false,
-      });
-    }
-    await preview.addStyleTag({ content: trialCss(desired) });
-    const after = await computed();
-    expect(after).toBe(index === 0 ? desired : before);
-    expect(await preview.locator('#review-draft').count()).toBe(0);
-    await preview.close();
-    return { variant, url, observation: `${name} at ${width} px: ${before} → ${after}` };
-  }));
-
-  const evidence = { commit: current.submission.baseCommit, previews, test: 'Automated trial with a disposable CSS fixture.' };
-  const report = queueCli<RequestRecord>(base, 'report', { ref: ref(current), token, report: { status: 'applied', evidence } });
-  expect(report.status).toBe('applied');
-  const evidencePath = testInfo.outputPath('trial-evidence.json');
-  await writeFile(evidencePath, JSON.stringify({ request: ref(current), evidence }, null, 2));
-  await testInfo.attach('trial-evidence', { path: evidencePath, contentType: 'application/json' });
-
-  // The board receives the agent's report without a refresh control.
-  await expect(page.getByRole('button', { name: 'Refresh requests' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: '29px' }))
-    .toContainText('ready to verify');
+  // Send to agent makes a style batch for the Field Quest variant. The draft stays out of Changes.
+  await page.getByRole('button', { name: 'Send to agent' }).click();
   await waitForSettled(page);
-  const history = await openRequest(page, '29px');
-  await expect(history).toContainText('ready to verify');
-  await expect(history).toContainText('390 px');
-  await expect(history).not.toContainText(evidence.commit);
-  await expect(page.getByLabel('Show changes in previews')).toHaveCount(0);
-  expect(await style(frame(page, 'Field Quest'), mina, property)).toBe(change.style!.before);
-  await expect(history.getByRole('button', { name: 'Verify result' })).toBeEnabled();
-
-  const fieldFrame = page.frames().find(frame => frame.url().includes('variant=field-quest'))!;
-  await fieldFrame.addStyleTag({ content: trialCss(desired) });
-  expect(await style(frame(page, 'Field Quest'), mina, property)).toBe(desired);
-  await history.getByRole('button', { name: 'Verify result' }).click();
-  await waitForSettled(page);
-  await expectInHistory(page, '29px', 'verified');
+  const batch = page.getByRole('region', { name: 'Batches' }).locator('details.batch').filter({ hasText: desired });
+  await expect(batch).toContainText('Style · 1 request · queued');
+  await batch.locator('summary').first().click();
+  await expect(batch).toContainText('variant/club-web/field-quest');
   await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-  await page.reload();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-});
+  // The test queue gives out no worktrees.
+  const [queuedBatch] = queueCli<{ batch: { id: string; revision: number } }[]>(base, 'list');
+  expect(queueCli<{ error: string }>(base, 'claimBatch', { ref: { id: queuedBatch.batch.id, revision: queuedBatch.batch.revision }, worker: 'test' }, 1).error)
+    .toContain('does not give out worktrees');
 
-test('a note request shows its prompt and can be verified without a preview toggle', async ({ page, baseURL }) => {
-  await page.goto(board + '&path=/members');
-  await selectCard(page, 'Field Quest');
-  await page.getByLabel('Note').fill('Move the avatar above the name.');
-  await page.getByRole('button', { name: 'Save note' }).click();
+  // Withdraw closes the batch. Edit and resubmit brings the draft back.
+  await batch.getByRole('button', { name: 'Withdraw' }).click();
   await waitForSettled(page);
-  await expect(page.getByLabel('Show changes in previews')).toHaveCount(0);
-  await submitDraft(page, 1);
-  const [request] = queueCli<RequestRecord[]>(baseURL!, 'list');
-  const ref = { id: request.id, revision: request.revision };
-  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
-  queueCli(baseURL!, 'report', { ref, token, report: { status: 'applied', evidence: {
-    commit: request.submission.baseCommit,
-    test: 'Passed',
-    previews: [{ variant: 'field-quest', url: fieldDirectory, observation: 'Checked.' }],
-  } } });
-  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: 'Move the avatar' })).toContainText('ready to verify');
+  const request = await historyRequest(page, desired);
+  await expect(request).toContainText('withdrawn');
+  await request.getByRole('button', { name: 'Edit and resubmit' }).click();
   await waitForSettled(page);
-  const history = await openRequest(page, 'Move the avatar above the name.');
-  await expect(history).toContainText('390 px');
-  await expect(history.getByRole('button', { name: 'Verify result' })).toBeEnabled();
-  await history.getByRole('button', { name: 'Verify result' }).click();
-  await waitForSettled(page);
-  await expectInHistory(page, 'Move the avatar above the name.', 'verified');
-});
-
-test('a stale request keeps its draft in Requests until the reviewer chooses Edit and resubmit', async ({ page, context, baseURL }) => {
-  const base = baseURL!;
-  await page.goto(board + '&path=/members');
-  await phoneDraft(page, '33px');
-  await submitDraft(page, 1);
-  const { requests } = queueCli<QueueView>(base, 'history');
-  const request = requests.find(record => record.status === 'queued' && record.submission.changes[0].style?.after === '33px')!;
-  const ref = { id: request.id, revision: request.revision };
-  const { token } = queueCli<{ token: string }>(base, 'claim', { ref });
-
-  const [change] = request.submission.changes;
-  const preview = await context.newPage();
-  await preview.setViewportSize(change.viewport);
-  await preview.goto(change.url);
-  await waitForSettled(preview);
-  await preview.addStyleTag({ content: trialCss('37px') });
-  const observed = await readTarget(preview, change);
-  expect(observed).toMatchObject({ owner: change.element.source?.instancePath, computed: '37px', drafts: false });
-  expect(observed.computed).not.toBe(change.style!.before);
-  await preview.close();
-
-  const reason = `Computed value changed from ${change.style!.before} to ${observed.computed}.`;
-  expect(queueCli<RequestRecord>(base, 'report', { ref, token, report: { status: 'stale', reason } })).toMatchObject({ status: 'stale' });
-  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: reason })).toContainText('stale');
-  await waitForSettled(page);
-  const history = await openRequest(page, reason);
-  await expect(history).toContainText('stale');
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-  await history.getByRole('button', { name: 'Edit and resubmit' }).click();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: draftGroup })).toContainText('33px');
-  await submitDraft(page, 2);
-  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: '33px' }))
-    .toContainText('queued');
+  await expect(page.getByRole('region', { name: draftGroup })).toContainText(desired);
+  await submitDraft(page, 3);
 });
 
 test('both Field Quest trail links can be selected and submitted as one scope', async ({ page, context, baseURL }) => {
@@ -614,8 +534,7 @@ test('both Field Quest trail links can be selected and submitted as one scope', 
   const history = await openRequest(page, note);
   await expect(history).toContainText('trail-link (members) · queued');
   await expect(history.getByRole('listitem').filter({ hasText: note })).toContainText('every trail-link');
-  const requests = queueCli<RequestRecord[]>(baseURL!, 'list');
-  const request = requests.find(record => record.submission.changes.some(change => change.note === note));
+  const request = queued(baseURL!).find(record => record.submission.changes.some(change => change.note === note));
   expect(request?.submission.changes).toEqual([expect.objectContaining({
     variant: 'field-quest',
     note,
@@ -650,12 +569,12 @@ test('Submit all sends one request per variant and empties Changes', async ({ pa
   await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toBeHidden();
   await expect(page.getByRole('region', { name: fieldRequests })).toContainText(notes['Field Quest']);
   await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText(notes['Pocket Atlas']);
-  const queued = queueCli<RequestRecord[]>(baseURL!, 'list').filter(request =>
+  const sent = queued(baseURL!).filter(request =>
     Object.values(notes).includes(request.submission.changes[0].note ?? ''));
-  expect(queued.map(request => request.submission.variant).sort()).toEqual(['field-quest', 'pocket-atlas']);
+  expect(sent.map(request => request.submission.variant).sort()).toEqual(['field-quest', 'pocket-atlas']);
 });
 
-test('a blocked request can be withdrawn to History without returning to Changes', async ({ page, baseURL }) => {
+test('a queued request can be withdrawn to History without returning to Changes', async ({ page }) => {
   await page.goto(board + '&path=/members');
   await selectCard(page, 'Field Quest');
   const note = 'How should the inspector show hover state?';
@@ -663,13 +582,6 @@ test('a blocked request can be withdrawn to History without returning to Changes
   await page.getByRole('button', { name: 'Save note' }).click();
   await waitForSettled(page);
   await submitDraft(page, 1);
-  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.changes[0].note === note)!;
-  const ref = { id: request.id, revision: request.revision };
-  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
-  queueCli(baseURL!, 'report', { ref, token, report: { status: 'blocked', reason: 'This is a review board question.' } });
-  const row = page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: note });
-  await expect(row).toContainText('blocked');
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
   const opened = await openRequest(page, note);
   await opened.getByRole('button', { name: 'Withdraw' }).click();
   await waitForSettled(page);
@@ -736,24 +648,20 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
   await drafts.getByRole('button', { name: 'Submit change set' }).click();
   await waitForSettled(page);
   await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText('queued');
-  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.variant === 'pocket-atlas')!;
+  const request = queued(baseURL!).find(record => record.submission.variant === 'pocket-atlas')!;
   const recorded = Object.fromEntries(request.submission.changes.map(change => [change.scope.interaction, change.style]));
   expect(recorded).toEqual({
     base: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after: '#ffffff' },
     hover: { property: 'background-color', before: hovered, after: '#ff0000' },
   });
-  const ref = { id: request.id, revision: request.revision };
-  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
-  queueCli(baseURL!, 'report', { ref, token, report: { status: 'blocked', reason: 'Reopen test.' } });
+  await sendAndWithdraw(baseURL!, request);
 
   // A new board session has no local drafts. Edit and resubmit brings both changes back with their states.
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await waitForSettled(page);
   await expect(drafts).toBeHidden();
-  const blocked = page.getByRole('region', { name: 'Pocket Atlas requests' }).locator('details.request').filter({ hasText: 'blocked' });
-  await blocked.locator('summary').click();
-  await blocked.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await (await historyRequest(page, '#ff0000')).getByRole('button', { name: 'Edit and resubmit' }).click();
   await waitForSettled(page);
   await expect(drafts.locator('li')).toHaveCount(2);
   if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
@@ -767,7 +675,6 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
   await expect(states.getByRole('button', { name: 'Base' })).toHaveAttribute('aria-pressed', 'true');
   await expect(fill.getByLabel('Fill color')).toHaveValue('#ffffff');
   await expect.poll(background).toBe('rgb(255, 255, 255)');
-  queueCli(baseURL!, 'withdraw', { ref });
 });
 
 test('an element in the Archive tab records its declared state, reopens it, and reports a missing tab', async ({ page, baseURL }) => {
@@ -821,20 +728,16 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await drafts.getByRole('button', { name: 'Submit change set' }).click();
   await waitForSettled(page);
   await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText('queued');
-  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.variant === 'pocket-atlas')!;
+  const request = queued(baseURL!).find(record => record.submission.variant === 'pocket-atlas')!;
   expect(request.submission.changes[0].action).toEqual(programActions[2]);
-  const ref = { id: request.id, revision: request.revision };
-  const { token } = queueCli<{ token: string }>(baseURL!, 'claim', { ref });
-  queueCli(baseURL!, 'report', { ref, token, report: { status: 'blocked', reason: 'Reopen test.' } });
+  await sendAndWithdraw(baseURL!, request);
 
   // A new board session starts on the Live tab. Opening the change opens Archive before it selects the heading.
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await waitForSettled(page);
   await expect(tabs.getByRole('tab', { name: tabName('live') })).toHaveAttribute('aria-selected', 'true');
-  const blocked = page.getByRole('region', { name: 'Pocket Atlas requests' }).locator('details.request').filter({ hasText: 'blocked' });
-  await blocked.locator('summary').click();
-  await blocked.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await (await historyRequest(page, 'Archive tab')).getByRole('button', { name: 'Edit and resubmit' }).click();
   await waitForSettled(page);
   if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
   await drafts.locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
@@ -842,7 +745,6 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await expect(tabs.getByRole('tab', { name: tabName('archive') })).toHaveAttribute('aria-selected', 'true');
   await expect(shownIn).toHaveText('Shows in Archive tab');
   await expect.poll(color).toBe('rgb(255, 0, 0)');
-  queueCli(baseURL!, 'withdraw', { ref });
 
   // A change whose declared state is gone fails with a message instead of selecting a hidden element.
   await page.evaluate(() => {
@@ -882,10 +784,12 @@ test('Request change saves the note and requests every change to the selected el
   await page.getByLabel('Note').fill(note);
   await page.getByRole('button', { name: 'Request change' }).click();
   await waitForSettled(page);
+  // One request per kind: the style value goes to the quick procedure, the note to the full one.
   await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
-    .toHaveText('Request submitted. See Requests below.');
-  const request = queueCli<RequestRecord[]>(baseURL!, 'list').find(record => record.submission.changes.some(change => change.note === note))!;
-  expect(request.submission.changes.map(change => change.note ?? change.style?.after).sort()).toEqual(['33px', note].sort());
+    .toHaveText('2 requests submitted. See Requests below.');
+  const requests = queued(baseURL!).slice(0, 2);
+  expect(requests.map(record => record.submission.changes.map(change => change.note ?? change.style?.after))).toEqual(
+    expect.arrayContaining([['33px'], [note]]));
   await expect(page.getByRole('region', { name: draftGroup }).locator('li')).toHaveCount(1);
   await expect(page.getByRole('region', { name: draftGroup })).toContainText('31px');
 
@@ -893,9 +797,11 @@ test('Request change saves the note and requests every change to the selected el
   const send = page.getByRole('button', { name: 'Send to agent' });
   await send.click();
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Requests' }).getByText(/^Sent \d+ requests? to the agent as one batch\.$/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Requests' }).getByText(/^Sent \d+ requests? to the agent as \d+ batch(es)?\.$/)).toBeVisible();
   await expect(send).toHaveCount(0);
-  queueCli(baseURL!, 'withdraw', { ref: { id: request.id, revision: request.revision } });
+  for (const batch of queueCli<{ batch: { id: string; revision: number } }[]>(baseURL!, 'list')) {
+    await sendQueueOperation(baseURL!, { type: 'withdrawBatch', ref: { id: batch.batch.id, revision: batch.batch.revision } });
+  }
 });
 
 test('the Text field drafts one change per selected variant, and Changes shows how the source changes', async ({ page }) => {

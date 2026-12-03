@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Operation, QueueError, decode, queuePath, type BatchRecord, type CandidateView, type RequestRecord } from './protocol.ts';
+import {
+  Operation, QueueError, decode, queuePath, requestJob, type AgentInput, type BatchRecord, type CandidateView, type RequestRecord,
+} from './protocol.ts';
 import type { batchEngine } from './batch-engine.ts';
 import type { openQueue } from './store.ts';
 
@@ -26,7 +28,23 @@ async function readOperation(req: IncomingMessage) {
   return decode(Operation, body);
 }
 
-const revisionKey = (request: RequestRecord) => `${request.id}:${request.revision}`;
+/** Groups the queued requests into agent batches: one per app, kind, and write scope. */
+function agentGroups(requests: readonly RequestRecord[]) {
+  const groups = new Map<string, { scope: string; input: AgentInput }>();
+  for (const request of requests) {
+    const { kind, scope } = requestJob(request.submission);
+    const { app, variant } = request.submission;
+    const key = JSON.stringify([app, kind, scope]);
+    const group = groups.get(key);
+    const ref = { id: request.id, revision: request.revision };
+    if (!group) groups.set(key, { scope, input: { app, kind, variants: [variant], requests: [ref] } });
+    else {
+      if (!group.input.variants.includes(variant)) group.input = { ...group.input, variants: [...group.input.variants, variant] };
+      group.input = { ...group.input, requests: [...group.input.requests, ref] };
+    }
+  }
+  return [...groups.values()];
+}
 
 export function queueService({
   store, commit, includes, loadPreviewValidator, batches, candidates, changed = () => {}, dispatch = () => {},
@@ -37,12 +55,13 @@ export function queueService({
   includes: (tested: string) => boolean;
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
   /** Runs text batches: Save text, Verify, Reject. */
-  batches: Pick<ReturnType<typeof batchEngine>, 'planText' | 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit'>;
-  /** Runs the preview of one candidate for the board's panes. */
-  candidates?: { open: (batch: BatchRecord) => Promise<CandidateView>; close: () => void };
+  batches: Pick<ReturnType<typeof batchEngine>,
+    'planText' | 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit' | 'claim' | 'report' | 'block' | 'workspace'>;
+  /** Runs the preview of one candidate, or of an agent's worktree while it works, for the board's panes. */
+  candidates?: { open: (batch: BatchRecord, workspace?: string | null) => Promise<CandidateView>; close: () => void };
   /** Runs after an operation that changes the queue. */
   changed?: () => void;
-  /** Tells the agent that a batch of requests waits. Runs once per Send to agent. */
+  /** Tells the agent that batches wait. Runs once per Send to agent with the number of new batches. */
   dispatch?: (count: number) => void;
 }) {
 
@@ -71,16 +90,11 @@ export function queueService({
   async function apply(operation: Operation) {
     const queue = store();
     switch (operation.type) {
-      case 'history': {
-        const requests = queue.list();
-        const tested = new Set(requests.flatMap(request => request.status === 'applied' && request.report?.status === 'applied'
-          ? [request.report.evidence.commit] : []));
-        const queued = new Set(requests.filter(request => request.status === 'queued').map(revisionKey));
-        const sent = queue.dispatched().filter(key => queued.has(key));
-        return { commit: commit(), included: [...tested].filter(includes), sent, requests, batches: queue.batches.list() };
-      }
+      case 'history':
+        return { commit: commit(), requests: queue.list(), batches: queue.batches.list() };
       case 'list':
-        return queue.list().filter(request => request.status === 'queued');
+        return queue.batches.list().filter(batch => batch.kind === 'agent' && batch.status === 'queued')
+          .map(batch => ({ batch, requests: batch.kind === 'agent' ? batch.input.requests.map(ref => queue.get(ref)) : [] }));
       case 'submit': {
         const validatePreview = await loadPreviewValidator();
         const request = queue.submit(operation.submission, submission => {
@@ -92,29 +106,22 @@ export function queueService({
         });
         return request;
       }
-      case 'claim':
-        return queue.claim(operation.ref);
       case 'withdraw':
         return queue.withdraw(operation.ref);
-      case 'report': {
-        const validatePreview = operation.report.status === 'applied' ? await loadPreviewValidator() : null;
-        return queue.report(operation.ref, operation.token, operation.report, (report, submission) => {
-          if (report.status !== 'applied') return;
-          const { previews } = report.evidence;
-          if (!previews.some(preview => preview.variant === submission.variant)) {
-            throw new QueueError('Applied evidence must include the intended variant.');
-          }
-          for (const preview of previews) validatePreview?.(submission.app, preview.variant, preview.url);
-        });
-      }
       case 'dispatch': {
-        const sent = new Set(queue.dispatched());
-        const waiting = queue.list().filter(request => request.status === 'queued' && !sent.has(revisionKey(request)));
+        // Oldest first: the list is newest first.
+        const waiting = queue.list().filter(request => request.status === 'queued').reverse();
         if (!waiting.length) throw new QueueError('No request is waiting for the agent.', 409);
-        queue.markDispatched(waiting);
-        dispatch(waiting.length);
-        return { sent: waiting.length };
+        const made = queue.dispatch(agentGroups(waiting), commit());
+        dispatch(made.length);
+        return { requests: waiting.length, batches: made.length };
       }
+      case 'claimBatch':
+        return batches.claim(operation.ref, operation.worker);
+      case 'reportBatch':
+        return batches.report(operation.ref, operation.token, operation.note);
+      case 'blockBatch':
+        return batches.block(operation.ref, operation.token, operation.reason);
       case 'planText':
         return batches.planText(operation);
       case 'saveText': {
@@ -135,16 +142,11 @@ export function queueService({
         const batch = queue.batches.get(operation.ref.id);
         if (!batch || batch.revision !== operation.ref.revision) throw new QueueError('The batch changed. Reload the board.', 409);
         if (!candidates) throw new QueueError('This queue shows no candidates.', 409);
-        return candidates.open(batch);
+        return candidates.open(batch, batches.workspace(operation.ref));
       }
       case 'closeCandidate':
         candidates?.close();
         return {};
-      case 'review':
-        if (operation.review.status === 'verified' && operation.review.commit !== commit()) {
-          throw new QueueError('The checkout changed. Reload the board.', 409);
-        }
-        return queue.review(operation.ref, operation.review, includes);
     }
   }
 

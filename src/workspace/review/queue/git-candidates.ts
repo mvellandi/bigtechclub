@@ -40,6 +40,8 @@ export const pruneWorktrees = (root: string) => git(root, ['worktree', 'prune'])
 /** Freezes the worktree's files as a commit on the base and pins it. Returns the commit and its changed paths. */
 export function freeze(root: string, worktree: string, base: string, ref: string, message: string) {
   git(worktree, ['add', '-A']);
+  // The node_modules link of an agent worktree is never part of a candidate, with or without an ignore rule.
+  git(worktree, ['reset', '-q', '--', 'node_modules']);
   const tree = git(worktree, ['write-tree']);
   const commit = git(worktree, ['commit-tree', tree, '-p', base, '-m', message]);
   git(root, ['update-ref', ref, commit]);

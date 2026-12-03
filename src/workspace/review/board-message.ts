@@ -59,16 +59,17 @@ export const Message = UiSchema.TaggedEnum({
   SubmitChanges: { variant: Schema.NullOr(Schema.String) },
   AuthorizeProposal: { request: RequestRecord },
   QueueChanged: {},
-  /** Sends every waiting queued request to the agent as one batch. */
+  /** Sends every waiting queued request to the agent, as one batch per kind and write scope. */
   SendToAgent: {},
   WithdrawRequest: { ref: Reference },
   EditRequest: { request: RequestRecord },
   RequestReopened: { changes: Schema.Array(Change) },
-  ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },
+  /** For a blocked agent batch: requests the shared change that it needs, as a note in the shared scope. */
+  RequestSharedChange: { ref: Reference },
   BatchAction: { action: Schema.Literals(['verify', 'reject', 'withdraw', 'resubmit']), ref: Reference, candidate: Schema.NullOr(Schema.String) },
-  /** Shows the batch's candidate next to the accepted base. */
-  CompareBatch: { ref: Reference, candidate: Schema.String, variant: Schema.String },
-  CompareOpened: { ref: Reference, candidate: Schema.String, path: Schema.String },
+  /** Shows the batch's candidate next to the accepted base. A null candidate shows the agent's worktree while it works. */
+  CompareBatch: { ref: Reference, candidate: Schema.NullOr(Schema.String), variant: Schema.String },
+  CompareOpened: { ref: Reference, candidate: Schema.NullOr(Schema.String), path: Schema.String },
   CompareFailed: { ref: Reference, error: Schema.String },
   /** An event of a compare pane. The board follows its navigation only. */
   CompareFrame: { variant: Schema.String, event: FrameEvent },

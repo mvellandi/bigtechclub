@@ -1,48 +1,34 @@
+// The queue service over HTTP: requests are intake only. Send to agent puts the queued requests into agent
+// batches, one per kind and write scope. The batch engine is a stub here: no git, no agent, no model.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { queuePath, type Operation, type QueueView, type RequestRecord, type Submission } from '../../src/workspace/review/queue/protocol.ts';
+import { queuePath, type BatchRecord, type Operation, type QueueView, type RequestRecord, type Submission } from '../../src/workspace/review/queue/protocol.ts';
 import { queueService } from '../../src/workspace/review/queue/service.ts';
 import { openQueue } from '../../src/workspace/review/queue/store.ts';
+import { baseCommit, styleSubmission as submission, variantOf } from '../support/queue-fixtures.ts';
 
-const baseCommit = 'a'.repeat(40);
 const testedCommit = 'b'.repeat(40);
-const url = '/club-web/?variant=field-quest#/members';
-const submission: Submission = {
-  key: 'initial-draft', version: 4, kind: 'review-change-set', authorization: 'reviewer', baseCommit,
-  app: 'Club Web', variant: 'field-quest',
-  changes: [{
-    id: 'draft', updatedAt: '2026-12-01T10:00:00Z', routeId: 'members', path: '/members', url,
-    app: 'Club Web', variant: 'field-quest', variantName: 'Field Quest', scenario: null, theme: 'light',
-    viewport: { width: 390, height: 844 }, scope: { instances: 'one', media: '(max-width: 480px)', interaction: 'base' }, action: null,
-    style: { property: 'padding-top', before: '16px', after: '28px' }, text: null, note: null,
-    element: {
-      reviewId: 'member-card', reviewKey: 'mina-rao', anchor: '[data-review-id="member-card"]', path: '',
-      selector: '[data-review-id="member-card"][data-review-key="mina-rao"]', label: 'member-card (mina-rao)', text: 'Mina Rao',
-      source: { component: 'MemberCard', instancePath: '/ClubWeb/DirectoryPage[]/MemberCard[mina-rao]', file: null, line: null },
-      state: null,
-    },
-  }],
-};
-
 const unused = () => { throw new Error('Not used in this test.'); };
 let dir: string;
-let now: number;
 let commit: string;
 let ancestors: string[];
 let events: string[];
 let services: { server: Server; queue: ReturnType<typeof openQueue> }[];
 type Client = Awaited<ReturnType<typeof start>>;
-type Claim = { token: string; request: RequestRecord };
 
 async function start() {
-  const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
+  const queue = openQueue(join(dir, 'queue.sqlite'));
   const handle = queueService({
     store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
-    batches: { planText: unused, saveText: unused, verify: unused, reject: unused, withdraw: unused, resubmit: unused },
+    batches: {
+      planText: unused, saveText: unused, verify: unused, reject: unused, resubmit: unused, claim: unused, report: unused, block: unused,
+      workspace: () => null, withdraw: async ref => queue.batches.withdraw(ref),
+    },
     changed: () => events.push('changed'), dispatch: count => events.push('dispatch ' + count),
   });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));
@@ -63,21 +49,16 @@ async function stop() {
   }));
 }
 
-async function submit(client: Client, value = submission): Promise<RequestRecord> {
+async function submit(client: Client, value: Submission = submission): Promise<RequestRecord> {
   const res = await client.post({ type: 'submit', submission: value });
   expect(res.status).toBe(200);
   return res.json();
 }
 
-async function claim(client: Client, ref: RequestRecord): Promise<Claim> {
-  const res = await client.post({ type: 'claim', ref });
-  expect(res.status).toBe(200);
-  return res.json();
-}
+const history = async (client: Client): Promise<QueueView> => (await client.post({ type: 'history' })).json();
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'btc-review-'));
-  now = 1_000;
   commit = baseCommit;
   ancestors = [];
   events = [];
@@ -89,78 +70,112 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('retry and competing claims have one winner across independent database connections', async () => {
+test('a retried submit returns the same request across independent database connections', async () => {
   const one = await start();
   const two = await start();
   const [a, b] = await Promise.all([submit(one), submit(two)]);
   expect(a).toEqual(b);
-  const attempts = await Promise.all([one, two].map(client => client.post({ type: 'claim', ref: a })));
-  expect(attempts.map(res => res.status).sort()).toEqual([200, 409]);
-  expect((await (await one.post({ type: 'list' })).json())).toEqual([]);
+  expect(a.status).toBe('queued');
   const changed = await two.post({ type: 'submit', submission: { ...submission, authorization: 'direct' } });
   expect(changed.status).toBe(409);
 });
 
-test('a revision invalidates its outstanding claim and preserves the original retry', async () => {
+test('Send to agent makes one batch per kind and write scope, once, and skips proposals', async () => {
+  const client = await start();
+  const style = await submit(client);
+  const otherStyle = await submit(client, { ...variantOf(submission, { key: 'style-2' }), changes: submission.changes.map(change => ({ ...change, id: 'second' })) });
+  const note = await submit(client, variantOf(submission, { key: 'note', note: 'Make it lighter.' }));
+  const atlas = await submit(client, variantOf(submission, { key: 'atlas', variant: 'pocket-atlas' }));
+  await submit(client, variantOf(submission, { key: 'atlas-note', variant: 'pocket-atlas', note: 'An idea.' }));
+  const proposed = await submit(client, { ...variantOf(submission, { key: 'proposed', variant: 'reading-room' }), authorization: 'proposal' });
+  expect(proposed.status).toBe('proposed');
+  events = [];
+
+  expect(await (await client.post({ type: 'dispatch' })).json()).toEqual({ requests: 5, batches: 4 });
+  expect((await client.post({ type: 'dispatch' })).status).toBe(409);
+  expect(events).toEqual(['dispatch 4', 'changed']);
+
+  const view = await history(client);
+  const byScope = Object.fromEntries(view.batches.map(batch => [`${batch.kind === 'agent' ? batch.input.kind : 'text'} ${batch.scope}`, batch]));
+  expect(Object.keys(byScope).sort()).toEqual([
+    'note variant/club-web/field-quest', 'note variant/club-web/pocket-atlas',
+    'style variant/club-web/field-quest', 'style variant/club-web/pocket-atlas',
+  ]);
+  const fieldStyle = byScope['style variant/club-web/field-quest'];
+  expect(fieldStyle).toMatchObject({ kind: 'agent', status: 'queued', base: baseCommit, input: {
+    app: 'Club Web', variants: ['field-quest'], kind: 'style',
+    requests: [{ id: style.id, revision: 1 }, { id: otherStyle.id, revision: 1 }],
+  } });
+  expect(byScope['note variant/club-web/field-quest'].input).toMatchObject({ requests: [{ id: note.id, revision: 1 }] });
+  expect(byScope['style variant/club-web/pocket-atlas'].input).toMatchObject({ requests: [{ id: atlas.id, revision: 1 }] });
+  expect(view.requests.find(request => request.id === proposed.id)?.status).toBe('proposed');
+  expect(view.requests.filter(request => request.status === 'sent')).toHaveLength(5);
+
+  // list shows the queued agent batches with their requests, for the webhook task.
+  const listed = await (await client.post({ type: 'list' })).json() as { batch: BatchRecord; requests: RequestRecord[] }[];
+  expect(listed).toHaveLength(4);
+  expect(listed.find(entry => entry.batch.id === fieldStyle.id)?.requests.map(request => request.id)).toEqual([style.id, otherStyle.id]);
+});
+
+test('a text request may change shared files; a shared change request has the shared scope', async () => {
+  const client = await start();
+  await submit(client, { ...submission, key: 'text', changes: submission.changes.map(change => ({
+    ...change, style: null, text: { before: 'Mina Rao', after: 'Mina R.' },
+  })) });
+  await submit(client, { ...variantOf(submission, { key: 'shared', note: 'Add a prop.' }), scope: 'shared' });
+  await client.post({ type: 'dispatch' });
+  expect((await history(client)).batches.map(batch => batch.scope).sort()).toEqual(['shared', 'shared+variant/club-web/field-quest']);
+  // A shared request is a note.
+  expect((await client.post({ type: 'submit', submission: { ...submission, key: 'shared-style', scope: 'shared' } })).status).toBe(400);
+});
+
+test('a request has one kind of change', async () => {
+  const client = await start();
+  const note = variantOf(submission, { key: 'n', note: 'Lighter.' }).changes[0];
+  const mixed = { ...submission, key: 'mixed', changes: [...submission.changes, { ...note, id: 'note' }] };
+  const res = await client.post({ type: 'submit', submission: mixed });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toMatchObject({ error: 'A request has one kind of change: text, style, or note.' });
+});
+
+test('a sent request cannot be withdrawn or replaced while its batch is open', async () => {
   const client = await start();
   const first = await submit(client);
-  const { token } = await claim(client, first);
-  const input = {
+  await client.post({ type: 'dispatch' });
+  expect((await client.post({ type: 'withdraw', ref: first })).status).toBe(409);
+  const edited = {
     ...submission, key: 'edited', replaces: { id: first.id, revision: first.revision },
     changes: submission.changes.map(change => ({ ...change, style: { ...change.style!, after: '32px' } })),
   };
-  const second = await submit(client, input);
-  expect(second).toMatchObject({ id: first.id, revision: 2, status: 'queued' });
-  expect(await submit(client, input)).toEqual(second);
-  expect(await submit(client)).toMatchObject({ id: first.id, revision: 1, status: 'superseded' });
-  expect((await client.post({ type: 'report', ref: first, token, report: { status: 'stale', reason: 'Value changed.' } })).status).toBe(409);
-  expect((await client.post({ type: 'submit', submission: { ...input, key: 'obsolete-edit' } })).status).toBe(409);
-  expect(await (await client.post({ type: 'list' })).json()).toEqual([second]);
+  const refused = await client.post({ type: 'submit', submission: edited });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ error: 'Its batch is open. Withdraw the batch first.' });
+
+  const [batch] = (await history(client)).batches;
+  expect((await client.post({ type: 'withdrawBatch', ref: batch })).status).toBe(200);
+  expect(await submit(client, edited)).toMatchObject({ id: first.id, revision: 2, status: 'queued' });
+  expect((await history(client)).requests.find(request => request.revision === 1)?.status).toBe('superseded');
 });
 
-test('a claim survives restart and expires at its deadline', async () => {
-  const first = await start();
-  const request = await submit(first);
-  const old = await claim(first, request);
-  await stop();
-  const second = await start();
-  expect(await (await second.post({ type: 'list' })).json()).toEqual([]);
-  expect(old.request.expiresAt).toBe(1_100);
-  now = 1_100;
-  const outcome = { status: 'stale', reason: 'Baseline value changed.' } as const;
-  expect((await second.post({ type: 'report', ref: request, token: old.token, report: outcome })).status).toBe(409);
-  const active = await claim(second, request);
-  expect(active.token).not.toBe(old.token);
-  const report = { type: 'report', ref: request, token: active.token, report: outcome } as const;
-  expect(await (await second.post(report)).json()).toMatchObject({ report: outcome, status: 'stale' });
-  expect((await second.post(report)).status).toBe(409);
-  await stop();
-  const again = await start();
-  const history = await (await again.post({ type: 'history' })).json();
-  expect(history.requests).toMatchObject([{ id: request.id, report: outcome, status: 'stale' }]);
-});
-
-test('proposals require authorization and verification requires a checkout that includes the tested commit', async () => {
+test('a queued request can be withdrawn; a proposal needs authorization first', async () => {
   const client = await start();
   const proposal = await submit(client, { ...submission, authorization: 'proposal' });
-  expect(await (await client.post({ type: 'list' })).json()).toEqual([]);
-  expect((await client.post({ type: 'claim', ref: proposal })).status).toBe(409);
+  expect((await client.post({ type: 'dispatch' })).status).toBe(409);
   const request = await submit(client, {
     ...submission, key: 'authorized', authorization: 'direct', replaces: { id: proposal.id, revision: proposal.revision },
   });
-  const { token } = await claim(client, request);
-  const evidence = { commit: testedCommit, previews: [{ variant: 'field-quest', url, observation: 'Target 28px, neighbor 16px.' }], test: 'Preview passed.' };
-  expect((await client.post({ type: 'report', ref: request, token, report: { status: 'applied', evidence } })).status).toBe(200);
-  const laterCommit = 'c'.repeat(40);
-  const review = { type: 'review', ref: request, review: { status: 'verified', commit: laterCommit } } as const;
-  expect((await client.post(review)).status).toBe(409);
-  commit = laterCommit;
-  expect(await (await client.post(review)).json()).toMatchObject({ error: 'The checkout does not include the tested commit.' });
-  expect(await (await client.post({ type: 'history' })).json()).toMatchObject({ included: [] });
-  ancestors = [testedCommit];
-  expect(await (await client.post({ type: 'history' })).json()).toMatchObject({ included: [testedCommit] });
-  expect(await (await client.post(review)).json()).toMatchObject({ status: 'verified', report: { evidence } });
-  expect(await submit(client, request.submission)).toMatchObject({ status: 'verified', revision: 2 });
+  expect(request).toMatchObject({ id: proposal.id, revision: 2, status: 'queued' });
+  expect(await (await client.post({ type: 'withdraw', ref: request })).json()).toMatchObject({ status: 'withdrawn' });
+  expect((await client.post({ type: 'dispatch' })).status).toBe(409);
+});
+
+test('a request status from before agent batches reads as closed', async () => {
+  const client = await start();
+  const request = await submit(client);
+  const db = new DatabaseSync(join(dir, 'queue.sqlite'));
+  db.prepare("INSERT INTO transitions (id, revision, status, at) VALUES (?, 1, 'verified', 2000)").run(request.id);
+  db.close();
+  expect((await history(client)).requests).toMatchObject([{ id: request.id, status: 'closed' }]);
 });
 
 test('rejects invalid snapshots and cross-origin requests', async () => {
@@ -169,7 +184,7 @@ test('rejects invalid snapshots and cross-origin requests', async () => {
   expect((await client.post({ type: 'submit', submission }, { 'sec-fetch-site': 'same-site' })).status).toBe(403);
   expect((await client.post({ type: 'submit', submission: { ...submission, changes: [] } })).status).toBe(400);
   expect((await client.post({ type: 'submit', submission: { ...submission, baseCommit: testedCommit } })).status).toBe(409);
-  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, included: [], sent: [], requests: [], batches: [] });
+  expect(await history(client)).toEqual({ commit: baseCommit, requests: [], batches: [] });
 });
 
 test('a draft recorded on an earlier commit of the checkout can be submitted', async () => {
@@ -181,38 +196,4 @@ test('a draft recorded on an earlier commit of the checkout can be submitted', a
   expect(await refused.json()).toMatchObject({ error: expect.stringContaining('does not include') });
   ancestors = [earlier];
   expect(await submit(client, input)).toMatchObject({ status: 'queued', submission: { baseCommit } });
-});
-
-test('writes announce a change, and Send to agent sends each waiting revision once as a batch', async () => {
-  const client = await start();
-  const request = await submit(client);
-  await submit(client);
-  await client.post({ type: 'list' });
-  await client.post({ type: 'history' });
-  const proposal = await submit(client, { ...submission, key: 'proposal', authorization: 'proposal' });
-  expect(proposal.status).toBe('proposed');
-  expect(events).toEqual(['changed', 'changed', 'changed']);
-
-  expect(await (await client.post({ type: 'dispatch' })).json()).toEqual({ sent: 1 });
-  expect((await client.post({ type: 'dispatch' })).status).toBe(409);
-  const view = await (await client.post({ type: 'history' })).json() as QueueView;
-  expect(view.sent).toEqual([`${request.id}:${request.revision}`]);
-  // The sent state is in the database, so a restarted server does not send the request again.
-  const restarted = await start();
-  expect((await restarted.post({ type: 'dispatch' })).status).toBe(409);
-  await claim(client, request);
-  expect(events).toEqual(['changed', 'changed', 'changed', 'dispatch 1', 'changed', 'changed']);
-});
-
-test('a queued or blocked request can be withdrawn, and a claimed one cannot', async () => {
-  const client = await start();
-  const first = await submit(client);
-  expect(await (await client.post({ type: 'withdraw', ref: first })).json()).toMatchObject({ status: 'withdrawn' });
-  expect((await client.post({ type: 'claim', ref: first })).status).toBe(409);
-  const second = await submit(client, { ...submission, key: 'second' });
-  const { token } = await claim(client, second);
-  expect((await client.post({ type: 'withdraw', ref: second })).status).toBe(409);
-  await client.post({ type: 'report', ref: second, token, report: { status: 'blocked', reason: 'Not a variant change.' } });
-  expect(await (await client.post({ type: 'withdraw', ref: second })).json())
-    .toMatchObject({ status: 'withdrawn', report: { status: 'blocked', reason: 'Not a variant change.' } });
 });
