@@ -4,6 +4,10 @@ Do not preserve backward compatibility.
 Choose the simplest implementation that fully meets the current requirements.
 Prefer established, well-maintained libraries over custom implementations.
 
+## Dependency references
+
+For questions about libraries, first check `/Users/mvellandi/PROJECTS/side/dependency-reference/catalog.json` for a matching package. For a listed package, consult the local references and the project's installed version. Check versions: upstream source snapshots can differ from the installed package. If the catalog has no match, the files are unavailable, or the local material does not answer the question, use Context7. Use current external documentation when the question requires information newer than the local snapshot.
+
 ## UX workspace
 
 1. Plans, decisions, next steps, and product direction are private. They are in the `bigtechclub-plans` directory next to the main checkout, if it exists. The main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`. `README.md` in that directory maps it: plan, decisions, product, domain assessments, roles, research, and history. Record new plans and decisions there, not in this repository.
