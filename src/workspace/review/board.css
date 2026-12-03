@@ -1,4 +1,8 @@
-:root { --ink: #2a2240; --paper: #efeaf8; --line: #c3b8da; --panel: #fff; --muted: #f4f1fa; --accent: #e4572e; color-scheme: light; }
+:root {
+  --ink: #2a2240; --paper: #efeaf8; --line: #c3b8da; --panel: #fff; --muted: #f4f1fa; --accent: #e4572e; color-scheme: light;
+  /* Multi-variant selection: light blue marks a partial selection on hover; blue marks all variants. */
+  --select-light: #5b8fe8; --select: #8fb6f5; --select-hover: #7eaaf2; --select-ink: #3a3842; --select-ink-hover: #2e2c35;
+}
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 Inter, system-ui, sans-serif; }
 a { color: inherit; text-underline-offset: .2em; }
@@ -112,3 +116,8 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 .queue-history summary .status { font-weight: 400; color: #6a5d86; }
 .queue-history ul { margin: .4rem 0; padding-inline-start: 1.15rem; }
 .queue-history .actions { margin-top: .25rem; }
+
+/* All variants (variant-choice.ts): `some` keeps the pressed look and turns the icon light blue on hover; `all` is blue. */
+.panel .choices button[data-selection="some"][aria-pressed="true"]:hover:not(:disabled) { color: var(--select-light); }
+.panel .choices button[data-selection="all"][aria-pressed="true"] { background: var(--select); border-color: var(--select); color: var(--select-ink); box-shadow: none; }
+.panel .choices button[data-selection="all"][aria-pressed="true"]:hover:not(:disabled) { background: var(--select-hover); border-color: var(--select-hover); color: var(--select-ink-hover); }

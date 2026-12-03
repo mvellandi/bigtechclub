@@ -979,6 +979,34 @@ test('All variants finds the same text in a variant with another structure, and 
   await expect(group.getByRole('button', { name: 'Save text' })).toBeVisible();
 });
 
+test('All variants shows some variants after a click in one other preview, and a second click selects all', async ({ page }) => {
+  await page.goto('/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=layered&layer=1');
+  const intro = (variant: string) => frame(page, variant).locator('.page-heading p.intro').first();
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const all = inspector.getByRole('button', { name: 'All variants' });
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await intro('Field Quest').click({ force: true });
+  await waitForSettled(page);
+  await expect(all).toHaveAttribute('data-selection', 'this');
+
+  await intro('Pocket Atlas').click({ force: true });
+  await waitForSettled(page);
+  await expect(page.locator('figcaption').filter({ hasText: 'Pocket Atlas' })).toContainText('selected');
+  await expect(all).toHaveAttribute('data-selection', 'some');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  const color = (property: string) => all.evaluate((node, name) => getComputedStyle(node).getPropertyValue(name), property);
+  await all.hover();
+  await expect.poll(() => color('color')).toBe('rgb(91, 143, 232)');
+
+  await all.click();
+  await waitForSettled(page);
+  await expect(page.locator('figcaption').filter({ hasText: 'Reading Room' })).toContainText('selected');
+  await expect(all).toHaveAttribute('data-selection', 'all');
+  await page.mouse.move(0, 0);
+  await expect.poll(() => color('background-color')).toBe('rgb(143, 182, 245)');
+  await expect.poll(() => color('color')).toBe('rgb(58, 56, 66)');
+});
+
 test('Cmd/Ctrl+Shift+C toggles Select element, and Escape ends it, on the board and inside a preview', async ({ page }) => {
   await page.goto(board + '&path=/live');
   await waitForSettled(page);

@@ -46,21 +46,26 @@ export function tip(c: ControlCtx, id: string, label: string, draw: (tooltip: Ti
   });
 }
 
-export interface Choice { value: string; label: string; icon: IconNode }
+/** `selection` marks a pressed choice that covers only part of its value, for example some variants of All variants. */
+export interface Choice { value: string; label: string; icon: IconNode; hint?: string; selection?: string }
 
-/** A row of icon buttons with one pressed value. `choose` returns the message for a chosen value. */
+/**
+ * A row of icon buttons with one pressed value. `choose` returns the message for a chosen value.
+ * With `reselect`, a click on the pressed button chooses its value again.
+ */
 export function iconChoices(c: ControlCtx, options: {
   id: string; label: string; value: string | null; choices: Choice[]; choose: (value: string) => Message | undefined; disabled?: boolean;
+  reselect?: boolean;
 }) {
   const { h } = c;
-  const { id, label, value, choices, choose, disabled } = options;
+  const { id, label, value, choices, choose, disabled, reselect } = options;
   return ToggleGroup(h, {
     key: id,
     props: { value: value && choices.some(choice => choice.value === value) ? [value] : [], items: choices.map(choice => ({ value: choice.value })), disabled },
-    onEmit: ({ value: next }) => next[0] === undefined ? undefined : choose(next[0]),
+    onEmit: ({ value: next }) => next[0] !== undefined ? choose(next[0]) : reselect && value ? choose(value) : undefined,
     view: group => group.root(h.div.class('choices').attr('aria-label', label)).children(
-      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.label, tooltip => group.item({
-        element: tooltip.trigger(h.button.attr('aria-label', choice.label)),
+      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.hint ?? choice.label, tooltip => group.item({
+        element: tooltip.trigger(h.button.attrs({ 'aria-label': choice.label, 'data-selection': choice.selection })),
         value: choice.value,
       }).children(icon(h, choice.icon, { size: 16 })))),
     ),
