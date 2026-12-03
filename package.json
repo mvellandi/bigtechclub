@@ -17,7 +17,8 @@
     "test:visual": "playwright test --config playwright.visual.config.ts",
     "review:queue": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/review-queue.ts",
     "previews:list": "node scripts/list-previews.mjs",
-    "spec:check": "node scripts/check-job-protocol.mjs"
+    "spec:check": "node scripts/check-job-protocol.mjs",
+    "spec:traces": "node scripts/job-protocol-traces.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

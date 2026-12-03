@@ -48,6 +48,28 @@ export const RequestRecord = Schema.Struct({
   expiresAt: Schema.NullOr(Schema.Finite),
 });
 export type RequestRecord = typeof RequestRecord.Type;
+/** A text edit from the board's Text field (see text-source.ts). */
+export const TextEdit = Schema.Struct({ app: NonEmpty, variant: NonEmpty, variants: TextVariants, before: NonEmpty, after: NonEmpty });
+export type TextEdit = typeof TextEdit.Type;
+/** Batch statuses. See specs/job-protocol.qnt, which uses the same names. */
+export const BatchStatus = Schema.Literals([
+  'queued', 'claimed', 'candidate', 'blocked', 'accepting', 'prepared', 'integrated', 'stale', 'failed', 'rejected', 'withdrawn',
+]);
+export type BatchStatus = typeof BatchStatus.Type;
+/** One event of a batch: the batch's state after a transition. The events of a batch are its ledger. */
+export const BatchEvent = Schema.Struct({
+  seq: Schema.Int, id: NonEmpty, revision: Revision, status: BatchStatus, at: Schema.Finite, attempt: Schema.Int,
+  owner: Schema.NullOr(Schema.String), expiresAt: Schema.NullOr(Schema.Finite),
+  candidate: Schema.NullOr(Commit), files: Schema.Array(Schema.String),
+  head: Schema.NullOr(Commit), commit: Schema.NullOr(Commit), reason: Schema.NullOr(Schema.String),
+});
+export type BatchEvent = typeof BatchEvent.Type;
+/** A job whose candidate the reviewer verifies or rejects as one change. Today: one Save text edit. */
+export const BatchRecord = Schema.Struct({
+  ...BatchEvent.fields,
+  kind: Schema.Literal('text'), scope: NonEmpty, base: Commit, input: TextEdit,
+});
+export type BatchRecord = typeof BatchRecord.Type;
 export const QueueView = Schema.Struct({
   commit: Commit,
   /** Tested commits of applied requests that the checkout includes. */
@@ -55,6 +77,7 @@ export const QueueView = Schema.Struct({
   /** Queued revisions (`id:revision`) already sent to the agent with Send to agent. */
   sent: Schema.Array(NonEmpty),
   requests: Schema.Array(RequestRecord),
+  batches: Schema.Array(BatchRecord),
 });
 export type QueueView = typeof QueueView.Type;
 
@@ -98,8 +121,16 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
   /** Sends the waiting queued requests to the agent as one batch. */
   Schema.Struct({ type: Schema.Literal('dispatch') }),
-  /** Replaces a unique string literal in a source file that the variants scope owns. See saveText in text-source.ts. */
-  Schema.Struct({ type: Schema.Literal('saveText'), variant: NonEmpty, variants: TextVariants, before: NonEmpty, after: NonEmpty }),
+  /** Makes a text batch: the queue applies the edit in its own worktree (see text-source.ts). Verify commits it. */
+  Schema.Struct({ type: Schema.Literal('saveText'), ...TextEdit.fields }),
+  /** Verify: commits the named candidate onto the current main. Repeating it after a crash returns the same commit. */
+  Schema.Struct({ type: Schema.Literal('verifyBatch'), ref: Reference, candidate: Commit }),
+  Schema.Struct({ type: Schema.Literal('rejectBatch'), ref: Reference }),
+  Schema.Struct({ type: Schema.Literal('withdrawBatch'), ref: Reference }),
+  /** Applies the same edit again as a new revision on the current main. */
+  Schema.Struct({ type: Schema.Literal('resubmitBatch'), ref: Reference }),
+  /** Every event of one batch: its ledger. */
+  Schema.Struct({ type: Schema.Literal('ledger'), id: NonEmpty }),
   Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),
   Schema.Struct({
     type: Schema.Literal('review'),

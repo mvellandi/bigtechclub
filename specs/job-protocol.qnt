@@ -120,9 +120,11 @@ module jobProtocol {
   pure val MAX_OTHER_COMMITS = 2
   def otherCommits: int = s.main.select(c => c.job == "").length()
 
-  // Other work on main: a commit that does not come from a job.
+  // Other work on main: a commit that does not come from a job. A file with uncommitted edits is committed
+  // with commitLocal instead, because a commit of that file includes the edits.
   action otherCommit(files: Set[str]): bool = all {
     otherCommits < MAX_OTHER_COMMITS,
+    s.dirty.intersect(files) == Set(),
     s' = { ...s, main: s.main.append({ job: "", rev: 0, tree: -1, base: 0, head: -1, files: files }) },
   }
 

@@ -28,6 +28,7 @@ const submission: Submission = {
   }],
 };
 
+const unused = () => { throw new Error('Not used in this test.'); };
 let dir: string;
 let now: number;
 let commit: string;
@@ -40,7 +41,8 @@ type Claim = { token: string; request: RequestRecord };
 async function start() {
   const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
   const handle = queueService({
-    store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {}, saveText: async () => '',
+    store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
+    batches: { saveText: unused, verify: unused, reject: unused, withdraw: unused, resubmit: unused },
     changed: () => events.push('changed'), dispatch: count => events.push('dispatch ' + count),
   });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));
@@ -167,7 +169,7 @@ test('rejects invalid snapshots and cross-origin requests', async () => {
   expect((await client.post({ type: 'submit', submission }, { 'sec-fetch-site': 'same-site' })).status).toBe(403);
   expect((await client.post({ type: 'submit', submission: { ...submission, changes: [] } })).status).toBe(400);
   expect((await client.post({ type: 'submit', submission: { ...submission, baseCommit: testedCommit } })).status).toBe(409);
-  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, included: [], sent: [], requests: [] });
+  expect(await (await client.post({ type: 'history' })).json()).toEqual({ commit: baseCommit, included: [], sent: [], requests: [], batches: [] });
 });
 
 test('a draft recorded on an earlier commit of the checkout can be submitted', async () => {
@@ -195,6 +197,9 @@ test('writes announce a change, and Send to agent sends each waiting revision on
   expect((await client.post({ type: 'dispatch' })).status).toBe(409);
   const view = await (await client.post({ type: 'history' })).json() as QueueView;
   expect(view.sent).toEqual([`${request.id}:${request.revision}`]);
+  // The sent state is in the database, so a restarted server does not send the request again.
+  const restarted = await start();
+  expect((await restarted.post({ type: 'dispatch' })).status).toBe(409);
   await claim(client, request);
   expect(events).toEqual(['changed', 'changed', 'changed', 'dispatch 1', 'changed', 'changed']);
 });

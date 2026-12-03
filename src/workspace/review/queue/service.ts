@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Operation, QueueError, decode, queuePath, type RequestRecord } from './protocol.ts';
+import type { batchEngine } from './batch-engine.ts';
 import type { openQueue } from './store.ts';
 
 export const loopbackHosts = ['localhost', '127.0.0.1', '[::1]'];
@@ -28,22 +29,20 @@ async function readOperation(req: IncomingMessage) {
 const revisionKey = (request: RequestRecord) => `${request.id}:${request.revision}`;
 
 export function queueService({
-  store, commit, includes, loadPreviewValidator, saveText, changed = () => {}, dispatch = () => {},
+  store, commit, includes, loadPreviewValidator, batches, changed = () => {}, dispatch = () => {},
 }: {
   store: () => ReturnType<typeof openQueue>;
   commit: () => string;
   /** Tells whether the checkout contains the given commit. */
   includes: (tested: string) => boolean;
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
-  /** Writes a text edit to source. Returns the changed file, relative to the checkout. */
-  saveText: (edit: { variant: string; variants: 'this' | 'all'; before: string; after: string }) => Promise<string>;
+  /** Runs text batches: Save text, Verify, Reject. */
+  batches: Pick<ReturnType<typeof batchEngine>, 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit'>;
   /** Runs after an operation that changes the queue. */
   changed?: () => void;
   /** Tells the agent that a batch of requests waits. Runs once per Send to agent. */
   dispatch?: (count: number) => void;
 }) {
-  // Revisions sent to the agent since the server started. After a restart, queued requests wait again.
-  const sent = new Set<string>();
 
   async function handle(req: IncomingMessage) {
     const { host, origin } = req.headers;
@@ -63,7 +62,7 @@ export function queueService({
     }
     const operation = await readOperation(req);
     const result = await apply(operation);
-    if (operation.type !== 'history' && operation.type !== 'list' && operation.type !== 'saveText') changed();
+    if (operation.type !== 'history' && operation.type !== 'list' && operation.type !== 'ledger') changed();
     return result;
   }
 
@@ -75,7 +74,8 @@ export function queueService({
         const tested = new Set(requests.flatMap(request => request.status === 'applied' && request.report?.status === 'applied'
           ? [request.report.evidence.commit] : []));
         const queued = new Set(requests.filter(request => request.status === 'queued').map(revisionKey));
-        return { commit: commit(), included: [...tested].filter(includes), sent: [...sent].filter(key => queued.has(key)), requests };
+        const sent = queue.dispatched().filter(key => queued.has(key));
+        return { commit: commit(), included: [...tested].filter(includes), sent, requests, batches: queue.batches.list() };
       }
       case 'list':
         return queue.list().filter(request => request.status === 'queued');
@@ -106,16 +106,27 @@ export function queueService({
         });
       }
       case 'dispatch': {
+        const sent = new Set(queue.dispatched());
         const waiting = queue.list().filter(request => request.status === 'queued' && !sent.has(revisionKey(request)));
         if (!waiting.length) throw new QueueError('No request is waiting for the agent.', 409);
-        waiting.forEach(request => sent.add(revisionKey(request)));
+        queue.markDispatched(waiting);
         dispatch(waiting.length);
         return { sent: waiting.length };
       }
       case 'saveText': {
         const { type: _type, ...edit } = operation;
-        return { file: await saveText(edit) };
+        return batches.saveText(edit);
       }
+      case 'verifyBatch':
+        return batches.verify(operation.ref, operation.candidate);
+      case 'rejectBatch':
+        return batches.reject(operation.ref);
+      case 'withdrawBatch':
+        return batches.withdraw(operation.ref);
+      case 'resubmitBatch':
+        return batches.resubmit(operation.ref);
+      case 'ledger':
+        return queue.batches.ledger(operation.id);
       case 'review':
         if (operation.review.status === 'verified' && operation.review.commit !== commit()) {
           throw new QueueError('The checkout changed. Reload the board.', 409);

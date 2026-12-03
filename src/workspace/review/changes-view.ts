@@ -6,8 +6,8 @@ import { tip } from './controls/controls';
 import { appFor, type Board } from './board-state';
 import { Message } from './board-message';
 import { interactionLabel, mediaLabel, type Change } from './change-set';
-import { closedStatuses, unsubmitted } from './queue/board-command';
-import type { RequestRecord } from './queue/protocol';
+import { closedBatchStatuses, closedStatuses, unsubmitted } from './queue/board-command';
+import type { BatchRecord, RequestRecord } from './queue/protocol';
 
 function instanceScopeText(change: Change) {
   return (change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '')
@@ -71,12 +71,47 @@ function requestView(h: Html.H<Message>, model: Board, request: RequestRecord, p
   );
 }
 
+const batchLabels: Record<BatchRecord['status'], string> = {
+  queued: 'queued', claimed: 'applying', candidate: 'ready to verify', blocked: 'blocked', accepting: 'committing',
+  prepared: 'not committed', integrated: 'committed', stale: 'stale', failed: 'checks failed', rejected: 'rejected', withdrawn: 'withdrawn',
+};
+
+/** A text batch: the queue applied a Save text edit in its own worktree. Verify commits it to main. */
+function batchView(h: Html.H<Message>, model: Board, batch: BatchRecord) {
+  const ref = { id: batch.id, revision: batch.revision };
+  const { input } = batch;
+  const button = (action: 'verify' | 'reject' | 'withdraw' | 'resubmit', label: string) => Button(h, {
+    props: { disabled: model.queueBusy },
+    onPress: Message.BatchAction({ action, ref, candidate: action === 'verify' ? batch.candidate : null }),
+  }).children(label);
+  const verifiable = batch.status === 'candidate' || batch.status === 'accepting' || batch.status === 'prepared';
+  const retryable = ['blocked', 'stale', 'failed'].includes(batch.status);
+  return h.details.key(batch.id + ':' + batch.revision).class('request').children(
+    h.summary('Text · ', input.before, ' → ', h.strong(input.after), ' ', h.span.class('status').children('· ' + batchLabels[batch.status])),
+    h.ul(
+      h.li(`${input.variants === 'all' ? 'All variants' : input.variant} · scope ${batch.scope}`),
+      batch.files.length > 0 && h.li(batch.files.join(', ')),
+      batch.commit && batch.status === 'integrated' && h.li('Commit ', h.code(batch.commit.slice(0, 7))),
+    ),
+    batch.reason && h.p(batch.reason),
+    (verifiable || retryable || batch.status === 'queued') && h.div.class('actions').children(
+      verifiable && button('verify', batch.status === 'candidate' ? 'Verify and commit' : 'Verify again'),
+      batch.status === 'candidate' && button('reject', 'Reject'),
+      retryable && button('resubmit', 'Apply again'),
+      ['queued', 'candidate', 'blocked', 'stale', 'failed'].includes(batch.status) && button('withdraw', 'Withdraw'),
+    ),
+  );
+}
+
 function requestsView(h: Html.H<Message>, model: Board) {
   const groups = appFor(model.app).groups;
   const requests = model.queue?.requests.filter(request => request.submission.app === model.app) ?? [];
   const open = requests.filter(request => !closedStatuses.includes(request.status));
   const closed = requests.filter(request => ['verified', 'rejected', 'withdrawn'].includes(request.status));
   const waiting = requests.filter(request => request.status === 'queued' && !model.queue?.sent.includes(`${request.id}:${request.revision}`)).length;
+  const batches = model.queue?.batches.filter(batch => batch.input.app === model.app) ?? [];
+  const openBatches = batches.filter(batch => !closedBatchStatuses.includes(batch.status));
+  const closedBatches = batches.filter(batch => closedBatchStatuses.includes(batch.status));
   return [
     h.section.class('queue-history').attr('aria-labelledby', 'requests-title').children(
       h.h2.id('requests-title').children('Requests'),
@@ -85,7 +120,11 @@ function requestsView(h: Html.H<Message>, model: Board) {
         h.button.attr('type', 'button').disabled(model.queueBusy).on('click', Message.SendToAgent()).children('Send to agent'),
       ),
       h.p.class('hint').attr('aria-live', 'polite').children(model.queueBusy ? 'Updating requests…' : model.queueStatus),
-      model.queue && !open.length && h.p.class('hint').children('No open requests.'),
+      model.queue && !open.length && !openBatches.length && h.p.class('hint').children('No open requests.'),
+      openBatches.length > 0 && h.section.attr('aria-label', 'Text batches').children(
+        h.h3('Text batches'),
+        openBatches.map(batch => batchView(h, model, batch)),
+      ),
       groups.map(group => {
         const entries = open.filter(request => request.submission.variant === group.id);
         return entries.length > 0 && h.section.key(group.id).attr('aria-label', group.name + ' requests').children(
@@ -94,9 +133,10 @@ function requestsView(h: Html.H<Message>, model: Board) {
         );
       }),
     ),
-    closed.length > 0 && h.section.class('queue-history').attr('aria-label', 'Request history').children(
+    closed.length + closedBatches.length > 0 && h.section.class('queue-history').attr('aria-label', 'Request history').children(
       h.details.children(
-        h.summary('History ', h.span.class('status').children('· ' + closed.length)),
+        h.summary('History ', h.span.class('status').children('· ' + (closed.length + closedBatches.length))),
+        closedBatches.map(batch => batchView(h, model, batch)),
         closed.map(request => requestView(h, model, request,
           (groups.find(group => group.id === request.submission.variant)?.name ?? request.submission.variant) + ' · ')),
       ),

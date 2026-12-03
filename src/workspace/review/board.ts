@@ -19,9 +19,9 @@ import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
-import { currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
+import { batchStatus, currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
-import { Commit, queueChangedEvent } from './queue/protocol';
+import { BatchRecord, Commit, queueChangedEvent } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -93,10 +93,10 @@ function textChanges(model: Board, text: string, variants: TextVariants) {
 
 const saveText = Command.make('SaveReviewText', { args: { change: Change } }, ({ change }) => {
   const { before, after, variants } = change.text!;
-  return Effect.tryPromise(async () => Schema.decodeUnknownSync(Schema.Struct({ file: Schema.String }))(
-    await sendQueueOperation(window.location.origin, { type: 'saveText', variant: change.variant, variants, before, after }),
+  return Effect.tryPromise(async () => Schema.decodeUnknownSync(BatchRecord)(
+    await sendQueueOperation(window.location.origin, { type: 'saveText', app: change.app, variant: change.variant, variants, before, after }),
   )).pipe(Effect.match({
-    onSuccess: ({ file }) => Message.TextSaved({ id: change.id, variant: change.variant, file, text: after }),
+    onSuccess: batch => Message.TextSaved({ status: batchStatus(batch) }),
     onFailure: error => Message.Status({ status: error.cause instanceof Error ? error.cause.message : 'The local queue is unavailable.' }),
   }));
 });
@@ -367,13 +367,10 @@ const ReviewBoard = Html.component({
       const [first, ...rest] = changes.map(change => saveText.make({ change }));
       return $.evolve({ status: 'Saving text…' }).run(first, ...rest);
     },
-    TextSaved: ($, { id, variant, file, text }) => {
-      const changes = $.model.changes.filter(change => change.id !== id);
-      const saved = (target: Selected) => target.variant === variant ? { ...target, ownText: text } : target;
-      const { selected, linked } = $.model;
-      return $.evolve({ changes, selected: selected && saved(selected), linked: linked.map(saved) })
-        .run(persist.make({ changes, status: `Text saved in ${file}. Review and commit it with git.` }));
-    },
+    // The draft stays until its batch closes. The queue sync below holds it in the batch.
+    TextSaved: ($, { status }) => $.evolve({ status }).run(QueueCommand.make({ action: { type: 'sync' } })),
+    BatchAction: ($, { action, ref, candidate }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+      .run(QueueCommand.make({ action: { type: `${action}Batch`, ref, candidate } })),
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
     Reveal: ($, { change }) => {
       const model = $.model;
@@ -517,7 +514,8 @@ const ReviewBoard = Html.component({
                     config: {
                       path: hasRoute ? path : null,
                       css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
-                      texts: model.showChanges ? textDrafts(unsubmitted(model.changes, model.queue), app, group.id) : [],
+                      // Text drafts in an open batch stay visible until the batch closes.
+                      texts: model.showChanges ? textDrafts(unsubmitted(model.changes, model.queue, true), app, group.id) : [],
                       picking: picking && focused,
                       link: linkable ? { selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), linked: Boolean(target) } : null,
                       selected: targetSelector,

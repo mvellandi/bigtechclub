@@ -36,7 +36,17 @@ function spell(text: string, quote: string) {
 
 const count = (source: string, part: string) => source.split(part).length - 1;
 
-export function saveText(root: string, edit: { variant: string; variants: 'this' | 'all'; before: string; after: string }) {
+type Edit = { variant: string; variants: 'this' | 'all'; before: string; after: string };
+
+/** Writes the edit. Returns the changed file, relative to the root. */
+export function saveText(root: string, edit: Edit) {
+  const plan = planText(root, edit);
+  write(plan.file, plan.content);
+  return plan.path;
+}
+
+/** Finds where the edit applies and the file's new content, without writing. Throws when it cannot apply. */
+export function planText(root: string, edit: Edit): { file: string; path: string; content: string } {
   const src = join(root, 'src');
   const matches = sourceFiles(src).flatMap(file => {
     const source = readFileSync(file, 'utf8');
@@ -53,7 +63,7 @@ export function saveText(root: string, edit: { variant: string; variants: 'this'
   const parts = relative(src, match.file).split(sep);
   const variantDirectory = parts[1] === 'variants' ? parts[2] : null;
   if (edit.variants === 'this' && variantDirectory === null && basename(match.file) === 'copy.ts') {
-    return overrideCopy(root, match, edit);
+    return planCopyOverride(root, match, edit);
   }
   if (edit.variants === 'this' && variantDirectory !== edit.variant) {
     throw new QueueError(`The text is in ${where(match.file)}, which other variants share. Use Request change, or choose All variants.`, 409);
@@ -61,8 +71,7 @@ export function saveText(root: string, edit: { variant: string; variants: 'this'
   if (edit.variants === 'all' && variantDirectory !== null) {
     throw new QueueError(`The text is in ${where(match.file)}, which belongs to one variant. Choose This variant.`, 409);
   }
-  write(match.file, match.source.replace(match.literal, () => spell(edit.after, match.quote)));
-  return where(match.file);
+  return { file: match.file, path: where(match.file), content: match.source.replace(match.literal, () => spell(edit.after, match.quote)) };
 }
 
 function write(file: string, content: string) {
@@ -74,7 +83,7 @@ function write(file: string, content: string) {
 const overridesStart = 'export const copy: CopyOverrides = {\n';
 
 /** Adds the default text's key, with the new text, to the variant's copy.ts. */
-function overrideCopy(root: string, match: { file: string; source: string; literal: string }, edit: { variant: string; after: string }) {
+function planCopyOverride(root: string, match: { file: string; source: string; literal: string }, edit: { variant: string; after: string }) {
   const key = /(\w+):\s*$/.exec(match.source.slice(0, match.source.indexOf(match.literal)))?.[1];
   if (!key) throw new QueueError(`The text in ${relative(root, match.file)} has no key. Use Request change.`, 409);
   const src = join(root, 'src');
@@ -84,6 +93,5 @@ function overrideCopy(root: string, match: { file: string; source: string; liter
   if (new RegExp(`\\b${key}:`).test(source) || !source.includes(overridesStart)) {
     throw new QueueError(`${relative(root, file)} cannot take the key ${key}. Use Request change.`, 409);
   }
-  write(file, source.replace(overridesStart, () => `${overridesStart}  ${key}: ${spell(edit.after, "'")},\n`));
-  return relative(root, file);
+  return { file, path: relative(root, file), content: source.replace(overridesStart, () => `${overridesStart}  ${key}: ${spell(edit.after, "'")},\n`) };
 }

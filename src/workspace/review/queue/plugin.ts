@@ -8,7 +8,8 @@ import type { ExperienceManifest } from '../../manifest';
 import { QueueError, queueChangedEvent, reviewCommitMeta } from './protocol.ts';
 import { loopbackHosts, queueService } from './service.ts';
 import { openQueue } from './store.ts';
-import { saveText } from './text-source.ts';
+import { batchEngine } from './batch-engine.ts';
+import { planText } from './text-source.ts';
 
 function previewUrl(raw: string) {
   const url = new URL(raw, 'http://localhost');
@@ -57,7 +58,8 @@ export function reviewQueuePlugin(root: string): Plugin {
 
   /** Tells the agent thread that a batch of requests waits. The URL file is optional and stays outside the repository. */
   function notifyAgent(count: number) {
-    if (memory) return;
+    // Tests never start an agent: the test queue and Vitest refuse to send.
+    if (memory || process.env.VITEST) return;
     let url: string;
     try {
       url = readFileSync(join(directory, 'webhook-url'), 'utf8').trim();
@@ -100,9 +102,17 @@ export function reviewQueuePlugin(root: string): Plugin {
           server.ws.send({ type: 'custom', event: queueChangedEvent });
         });
       }, 2000);
+      const engine = batchEngine({ root, store, worktrees: join(directory, 'worktrees') });
       server.middlewares.use(queueService({
         store, commit, includes, dispatch: notifyAgent,
-        saveText: async edit => saveText(root, edit),
+        // The test queue never writes the checkout's git data. It checks the edit and stops.
+        batches: memory ? {
+          ...engine,
+          saveText: async edit => {
+            planText(root, edit);
+            throw new QueueError('The test queue does not make batches.', 409);
+          },
+        } : engine,
         changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),
         loadPreviewValidator: async () => {
           const { experiences } = await server.ssrLoadModule('/src/workspace/experiences.dev.ts');

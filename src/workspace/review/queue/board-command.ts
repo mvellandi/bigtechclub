@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect';
 import { Message } from '../board-message';
 import { loadChanges, saveChanges, type Change } from '../change-set';
 import { sendQueueOperation } from './client';
-import { Commit, Draft, QueueView, Reference, RequestRecord, decode, type Submission } from './protocol';
+import { BatchRecord, Commit, Draft, QueueView, Reference, RequestRecord, decode, type Submission } from './protocol';
 
 const Action = Schema.Union([
   Schema.Struct({ type: Schema.Literal('history') }),
@@ -18,6 +18,7 @@ const Action = Schema.Union([
   Schema.Struct({ type: Schema.Literal('dispatch') }),
   Schema.Struct({ type: Schema.Literal('verify'), ref: Reference, commit: Commit }),
   Schema.Struct({ type: Schema.Literal('reject'), ref: Reference }),
+  Schema.Struct({ type: Schema.Literals(['verifyBatch', 'rejectBatch', 'withdrawBatch', 'resubmitBatch']), ref: Reference, candidate: Schema.NullOr(Commit) }),
 ]);
 
 function localPath(raw: string) {
@@ -58,15 +59,27 @@ function holds(request: RequestRecord, change: Change) {
  * Drafts that are not in a request. A submitted draft stays with its request until the reviewer
  * edits it, or chooses Edit and resubmit on the request.
  */
-export function unsubmitted(changes: readonly Change[], queue: QueueView | null) {
+export function unsubmitted(changes: readonly Change[], queue: QueueView | null, includeBatches = false) {
   const held = queue?.requests.filter(request => request.status !== 'superseded') ?? [];
-  return changes.filter(change => !held.some(request => holds(request, change)));
+  const batches = includeBatches ? [] : queue?.batches ?? [];
+  return changes.filter(change => !held.some(request => holds(request, change)) && !batches.some(batch => inBatch(batch, change)));
 }
 
-/** Removes the stored drafts of verified, rejected, and withdrawn requests. Their snapshots stay in the queue. */
+/** Statuses after which a batch no longer needs the reviewer. */
+export const closedBatchStatuses: readonly BatchRecord['status'][] = ['integrated', 'rejected', 'withdrawn'];
+
+/** Tells whether a text draft is the edit of this batch. */
+export function inBatch(batch: BatchRecord, change: Change) {
+  const { input } = batch;
+  return Boolean(change.text) && change.app === input.app && change.text!.before === input.before && change.text!.after === input.after &&
+    change.text!.variants === input.variants && (input.variants === 'all' || change.variant === input.variant);
+}
+
+/** Removes the stored drafts of verified, rejected, and withdrawn requests and batches. Their records stay in the queue. */
 export function retireClosed(changes: readonly Change[], view: QueueView) {
   const closed = view.requests.filter(request => ['verified', 'rejected', 'withdrawn'].includes(request.status));
-  return changes.filter(change => !closed.some(request => holds(request, change)));
+  const batches = view.batches.filter(batch => closedBatchStatuses.includes(batch.status));
+  return changes.filter(change => !closed.some(request => holds(request, change)) && !batches.some(batch => inBatch(batch, change)));
 }
 
 async function withRetryKey(input: Omit<Submission, 'key'>): Promise<Submission> {
@@ -115,6 +128,11 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
       } else if (action.type === 'verify') {
         await post({ type: 'review', ref: action.ref, review: { status: 'verified', commit: action.commit } });
         status = 'Request verified.';
+      } else if (action.type === 'verifyBatch' || action.type === 'rejectBatch' || action.type === 'withdrawBatch' || action.type === 'resubmitBatch') {
+        const batch = decode(BatchRecord, action.type === 'verifyBatch'
+          ? await post({ type: action.type, ref: action.ref, candidate: action.candidate! })
+          : await post({ type: action.type, ref: action.ref }));
+        status = batchStatus(batch);
       } else if (action.type === 'reject') {
         const reason = window.prompt('Why are you rejecting this result?')?.trim();
         if (reason) {
@@ -132,6 +150,18 @@ export class QueueCommand extends Command.Service<QueueCommand>()('ReviewQueue',
       status: cause.cause instanceof Error ? cause.cause.message : 'The local queue is unavailable.',
     }))));
   });
+}
+
+/** What the reviewer needs to know after a batch step. */
+export function batchStatus(batch: BatchRecord) {
+  const commit = batch.commit?.slice(0, 7);
+  switch (batch.status) {
+    case 'candidate': return 'The text batch is ready. Verify or reject it under Requests.';
+    case 'integrated': return `Text committed (${commit}).`;
+    case 'prepared': return batch.reason ? `Not committed yet: ${batch.reason}` : 'Not committed yet. Verify again.';
+    case 'stale': case 'failed': case 'blocked': return `Text batch ${batch.status}: ${batch.reason ?? ''}`.trim();
+    default: return `Text batch ${batch.status}.`;
+  }
 }
 
 /** Copies a request's changes back into the drafts, so that the reviewer can edit and submit them again. */

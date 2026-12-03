@@ -36,9 +36,9 @@ export const Message = UiSchema.TaggedEnum({
   /** The element's own text, edited in the Text field. */
   TextEdited: { text: Schema.String },
   TextVariantsChanged: { variants: TextVariants },
-  /** Writes the selected element's text change to source through the dev server. */
+  /** Makes a text batch for the selected element's text change. Verify under Requests commits it. */
   SaveText: {},
-  TextSaved: { id: Schema.String, variant: Schema.String, file: Schema.String, text: Schema.String },
+  TextSaved: { status: Schema.String },
   ShowChanges: { show: Schema.Boolean },
   Reveal: { change: Change },
   Remove: { id: Schema.String },
@@ -56,6 +56,7 @@ export const Message = UiSchema.TaggedEnum({
   EditRequest: { request: RequestRecord },
   RequestReopened: { changes: Schema.Array(Change) },
   ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },
+  BatchAction: { action: Schema.Literals(['verify', 'reject', 'withdraw', 'resubmit']), ref: Reference, candidate: Schema.NullOr(Schema.String) },
   QueueUpdated: { queue: QueueView, status: Schema.String, place: QueuePlace },
   QueueFailed: { status: Schema.String, place: QueuePlace },
   Status: { status: Schema.String },
