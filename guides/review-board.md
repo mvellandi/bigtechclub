@@ -14,8 +14,9 @@ The review board compares design variants of one app on the same route and recor
    - "has no page for this route": the variant has no route with that ID.
    - "has no record for this page": the variant has the route, but its page shows a not-found state.
 3. Choose **Select element** (Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere; Escape ends it) and click an element. The keys also work while focus is in a preview. In Chrome, the browser can take Cmd+Shift+C for its developer tools; then use the button. The board selects the exact element under the pointer. While **Select element** is on, the page does not react to the pointer, so the inspector shows the element's normal state, not its hover, focus or pressed state. Use the breadcrumb above the inspector to select a parent element.
+   - **More variants:** while an element is selected, the caption of each other preview says "click to select here too". Click anywhere in that preview to add its matching element (the same selector) to the selection. Its caption then says "selected". Click it again to remove it. While an element is selected, the other previews take the click and do not react to the pointer; scrolling still works. The inspector shows the values of the first selected element. Each edit, note, text and **Request change** applies to every selected variant, with each variant's own value as "before". **Request change** submits one request per variant. A new selection, a breadcrumb choice, or a route change that a variant does not follow removes the other variants. Escape clears the selection.
 4. Set the **Scope** before you edit:
-   - **Variant:** the selected variant only.
+   - **Variant:** the selected variants.
    - **Elements:** inside a repeated element, such as a member card, choose this instance only or the same element in every instance.
    - **Widths:** all widths or one width range.
    - **State:** for an element with its own state styles, choose **Base** or a state. Edits then change only that state's values. A state change appears with the state name in **Changes** and **Requests**.
@@ -46,7 +47,8 @@ The inspector shows the log entry number, the Model, and the props of the select
 ## Known limits
 
 - The board works only with development servers on the same origin.
-- A change applies to one variant. A fix for a shared component needs a note that names the other variants.
+- A change records one variant. An edit with more selected variants records one change per variant. A fix for a shared component needs a note that names the other variants.
+- A variant joins the selection only when its preview has an element with the same selector on the same page. An element in a closed component state, such as another tab, is not found: open the state in that preview first, before you select the element.
 - Draft changes stay in this browser. Submitted requests stay in the local queue for this checkout.
 - An element without a review ID is identified by its child path from the nearest review ID, `main`, or `body`. A structural source change can break that path. The board reports when it cannot find the element of a change.
 - The inspector edits a fixed set of longhand CSS properties and an element's own text. Notes cover structure and behavior. **Save text** is the only edit that the board writes to source.

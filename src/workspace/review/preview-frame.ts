@@ -16,6 +16,8 @@ const frameStyle = `
 .dev-switcher, iframe[data-effect-ui-devtools] { display: none !important; }
 [data-review-hover] { outline: 2px dashed #e4572e !important; outline-offset: 2px; }
 #review-pick { position: fixed; inset: 0; z-index: 2147483647; cursor: crosshair; }
+#review-pick[data-mode="add"] { cursor: copy; }
+#review-pick[data-mode="remove"] { cursor: pointer; }
 [data-review-selected]:not([data-review-force-focus]) { outline: 3px solid #e4572e !important; outline-offset: 2px; }
 `;
 export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
@@ -60,6 +62,11 @@ export const FrameConfig = Schema.Struct({
   /** Text drafts. Each applies on its path only. */
   texts: Schema.Array(Schema.Struct({ selector: Schema.String, path: Schema.String, text: Schema.String })),
   picking: Schema.Boolean,
+  /**
+   * The selector of the element that matches the selection in another variant. While it is set, a click anywhere
+   * in the preview adds that element to the selection, or removes it when `linked` is true.
+   */
+  link: Schema.NullOr(Schema.Struct({ selector: Schema.String, linked: Schema.Boolean })),
   selected: Schema.NullOr(Schema.String),
   /** The elements to show in a forced state. In Focus, the selection outline gives way to the focus ring. */
   forced: Schema.NullOr(Schema.Struct({ selector: Schema.String, interaction: ForcedStateSchema })),
@@ -71,7 +78,9 @@ export const FrameEvent = UiSchema.TaggedEnum({
   Selected: { selection: Selection, requestToken: Schema.NullOr(Schema.Int) },
   SelectionMissing: { requestToken: Schema.Int },
   ActionMissing: { requestToken: Schema.Int, label: Schema.String },
-  /** Picking keys pressed inside the preview: Cmd/Ctrl+Shift+C toggles picking, Escape ends it. */
+  /** A click in a preview that links to the selection. `selection` is the matching element, or null when there is none. */
+  LinkClicked: { selection: Schema.NullOr(Selection) },
+  /** Board keys pressed inside the preview: Cmd/Ctrl+Shift+C toggles picking. Escape ends picking or the selection. */
   PickingKey: { cancel: Schema.Boolean },
 });
 
@@ -242,8 +251,8 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       ensureStateTwins(doc);
       upsertStyle(doc, 'review-draft', config.css);
       showDrafts();
-      showLayer(config.picking && config.path !== null);
-      if (!config.picking) clearMarks(doc, 'data-review-hover');
+      showLayer(config.path === null ? null : config.picking ? 'pick' : config.link ? (config.link.linked ? 'remove' : 'add') : null);
+      if (!config.picking && !config.link) clearMarks(doc, 'data-review-hover');
       if (previousSelection !== config.selected) {
         previousSelection = config.selected;
         clearMarks(doc, 'data-review-selected');
@@ -268,7 +277,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     };
 
     doc.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && config.picking) {
+      if (event.key === 'Escape' && (config.picking || config.link)) {
         event.preventDefault();
         emit(FrameEvent.PickingKey({ cancel: true }));
       } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'c') {
@@ -291,20 +300,29 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       layer.style.pointerEvents = '';
       return node === doc.documentElement || node === doc.body ? null : node;
     };
+    const linkTarget = () => config.link ? doc.querySelector(config.link.selector) : null;
     layer.addEventListener('pointermove', event => {
-      const node = under(event);
+      const node = config.picking ? under(event) : linkTarget();
       if (node?.hasAttribute('data-review-hover')) return;
       clearMarks(doc, 'data-review-hover');
       node?.setAttribute('data-review-hover', '');
     }, { signal });
     layer.addEventListener('pointerleave', () => clearMarks(doc, 'data-review-hover'), { signal });
     layer.addEventListener('click', event => {
+      if (!config.picking) {
+        const node = linkTarget();
+        emit(FrameEvent.LinkClicked({ selection: node ? selectionOf(node) : null }));
+        return;
+      }
       const node = under(event);
       if (node) emit(FrameEvent.Selected({ selection: selectionOf(node), requestToken: null }));
     }, { signal });
-    const showLayer = (shown: boolean) => {
-      if (!shown) layer.remove();
-      else if (!layer.isConnected) doc.documentElement.append(layer);
+    const layerTitles = { pick: '', add: 'Click to add this variant to the selection', remove: 'Click to remove this variant from the selection' };
+    const showLayer = (mode: keyof typeof layerTitles | null) => {
+      if (!mode) return layer.remove();
+      layer.dataset.mode = mode;
+      layer.title = layerTitles[mode];
+      if (!layer.isConnected) doc.documentElement.append(layer);
     };
 
     const observer = new MutationObserver(() => {

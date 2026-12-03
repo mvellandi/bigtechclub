@@ -49,6 +49,8 @@ const SelectionRequest = Schema.Struct({
   scope: Schema.NullOr(Scope),
   action: Schema.NullOr(StateAction),
 });
+/** A selected element in one variant, with the declared state that shows it. */
+const Target = Schema.Struct({ ...Selection.fields, variant: Schema.String, action: Schema.NullOr(StateAction) });
 export const Board = Schema.Struct({
   ...locationFields,
   lead: Schema.NullOr(Schema.String),
@@ -56,7 +58,9 @@ export const Board = Schema.Struct({
   missing: Schema.Array(Schema.String),
   picking: Schema.Boolean,
   /** `action` is the declared state that matches the selection's context, or null. */
-  selected: Schema.NullOr(Schema.Struct({ ...Selection.fields, variant: Schema.String, action: Schema.NullOr(StateAction) })),
+  selected: Schema.NullOr(Target),
+  /** The matching elements in other variants that the selection also includes. Each edit applies to them too. */
+  linked: Schema.Array(Target),
   scope: Scope,
   /** The variants that a text edit applies to. */
   textVariants: TextVariants,
@@ -78,6 +82,9 @@ export const Board = Schema.Struct({
 export type Board = typeof Board.Type;
 export type Selected = NonNullable<Board['selected']>;
 
+/** The selected element and the linked elements in other variants. The inspector shows the first. */
+export const targetsOf = (model: Board): Selected[] => model.selected ? [model.selected, ...model.linked] : [];
+
 export function activeGroups(model: Board) {
   return appFor(model.app).groups.filter(group => model.variants.includes(group.id));
 }
@@ -92,6 +99,12 @@ export function routeFocus(groups: readonly FrameGroup[], path: string, lead: st
     .map(group => group.id);
 }
 
+/** Clears the selection when its variant leaves the focus, and drops linked variants that leave it. */
+export function keepFocused(model: Board, focus: readonly string[]): Board {
+  if (model.selected && !focus.includes(model.selected.variant)) return clearSelection(model);
+  return { ...model, linked: model.linked.filter(target => focus.includes(target.variant)) };
+}
+
 export function focusFor(model: Board, groups = activeGroups(model)) {
   const routed = routeFocus(groups, model.path, model.lead);
   const present = routed.filter(id => !model.missing.includes(id));
@@ -99,13 +112,13 @@ export function focusFor(model: Board, groups = activeGroups(model)) {
 }
 
 export function clearSelection(model: Board): Board {
-  return { ...model, selected: null, note: '', status: '', request: null };
+  return { ...model, selected: null, linked: [], note: '', status: '', request: null };
 }
 
 export function navigate(model: Board, path: string, lead: string | null): Board {
   const groups = activeGroups(model);
   const nextFocus = routeFocus(groups, path, lead);
-  const next = model.selected && !nextFocus.includes(model.selected.variant) ? clearSelection(model) : model;
+  const next = keepFocused(model, nextFocus);
   return {
     ...next,
     path,
@@ -154,10 +167,21 @@ export function select(model: Board, variant: string, selection: typeof Selectio
   // Keep the chosen state only when authored rules style it on this element.
   const nextScope = selection.states.some(state => state.interaction === chosen.interaction) ? chosen : { ...chosen, interaction: 'base' as const };
   return {
-    ...model, selected, scope: nextScope, picking: false, status: '', request: null,
+    ...model, selected, linked: [], scope: nextScope, picking: false, status: '', request: null,
     note: findChange(model, selected, nextScope, null)?.note ?? '',
     textVariants: findChange(model, selected, nextScope, '#text')?.text?.variants ?? 'this',
   };
+}
+
+/** Adds the variant's matching element to the selection, or removes the variant when it is already linked. */
+export function toggleLinked(model: Board, variant: string, selection: typeof Selection.Type | null): Board {
+  const name = appFor(model.app).groups.find(group => group.id === variant)?.name ?? variant;
+  if (!model.selected || model.selected.variant === variant) return model;
+  if (model.linked.some(target => target.variant === variant)) {
+    return { ...model, linked: model.linked.filter(target => target.variant !== variant), status: '' };
+  }
+  if (!selection) return { ...model, status: `${name} has no matching element on this page.` };
+  return { ...model, linked: [...model.linked, { ...selection, variant, action: actionFor(model.app, variant, selection.context) }], status: '' };
 }
 
 export function frameUrl(base: string, entry: string, scenario: string, path: string) {

@@ -116,6 +116,43 @@ test('an inspector edit changes only the selected instance in the selected varia
   await expect(changes).toBeHidden();
 });
 
+test('a click in another preview adds its matching element to the selection, and each edit applies to both variants', async ({ page }) => {
+  await page.goto(board + '&path=/members');
+  const fieldQuest = frame(page, 'Field Quest');
+  const pocketAtlas = frame(page, 'Pocket Atlas');
+  const atlasCaption = page.locator('figcaption').filter({ hasText: 'Pocket Atlas' });
+  await expect(pocketAtlas.getByRole('link', { name: 'Mina Rao' })).toBeVisible();
+  await selectCard(page, 'Field Quest');
+  await waitForSettled(page);
+  await expect(atlasCaption).toContainText('click to select here too');
+
+  // A click anywhere in the other preview selects the matching element there. The layer is fixed, so click
+  // at its middle, which is in the board's viewport.
+  const linkLayer = pocketAtlas.locator('#review-pick');
+  const middle = async () => ({ x: 20, y: (await linkLayer.boundingBox())!.height / 2 });
+  await linkLayer.click({ position: await middle() });
+  await waitForSettled(page);
+  await expect(pocketAtlas.locator(`${mina}[data-review-selected]`)).toHaveCount(1);
+  await expect(atlasCaption).toContainText('selected');
+  await expect(page.getByLabel('Inspector')).toContainText('Field Quest and Pocket Atlas');
+
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('29px');
+  await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe('29px');
+  await expect.poll(() => style(pocketAtlas, mina, 'padding-top')).toBe('29px');
+  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toContainText('→ 29px');
+  await expect(page.getByRole('region', { name: 'Field Quest changes' })).toContainText('→ 29px');
+
+  // A second click removes the variant from the selection. Escape, also inside a preview, clears the selection.
+  await linkLayer.click({ position: await middle() });
+  await waitForSettled(page);
+  await expect(pocketAtlas.locator('[data-review-selected]')).toHaveCount(0);
+  await expect(atlasCaption).toContainText('click to select here too');
+  await page.keyboard.press('Escape');
+  await waitForSettled(page);
+  await expect(page.getByLabel('Inspector')).toHaveCount(0);
+  await expect(atlasCaption).not.toContainText('click to select');
+});
+
 test('a click selects the exact element, and the scope can include every instance', async ({ page }) => {
   await page.goto(board + '&path=/members');
   const fieldQuest = frame(page, 'Field Quest');

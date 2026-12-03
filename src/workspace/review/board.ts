@@ -6,9 +6,12 @@ import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
   Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor, frameUrl,
-  initialGroupIds, locationFields, navigate, readBoard, routeFocus, select, valuesFor,
+  initialGroupIds, keepFocused, locationFields, navigate, readBoard, routeFocus, select, targetsOf, toggleLinked, valuesFor,
+  type Selected,
 } from './board-state';
-import { Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textScope, upsertChange } from './change-set';
+import {
+  Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textScope, upsertChange, type TextVariants,
+} from './change-set';
 import { changesView } from './changes-view';
 import { iconChoices } from './controls/controls';
 import { inspector } from './inspector';
@@ -50,10 +53,11 @@ const persist = Command.make('SaveReviewChanges', {
   return status ? Message.Status({ status }) : Component.noop;
 }));
 
-const recordChange = Command.make('RecordReviewChange', { args: { change: Change, request: Schema.Boolean } }, ({ change, request }) =>
-  Effect.sync(() => Message.ChangeCommitted({
-    change: { ...change, id: crypto.randomUUID(), updatedAt: new Date().toISOString() }, request,
-  })),
+const recordChanges = Command.make('RecordReviewChanges', { args: { changes: Schema.Array(Change), request: Schema.Boolean } }, ({ changes, request }) =>
+  Effect.sync(() => {
+    const updatedAt = new Date().toISOString();
+    return Message.ChangesCommitted({ changes: changes.map(change => ({ ...change, id: crypto.randomUUID(), updatedAt })), request });
+  }),
 );
 
 /** The queue sets for unsubmitted changes: one set per variant, or a status that explains why none can go. */
@@ -69,14 +73,22 @@ function submissionOf(model: Board, entries: readonly Change[]) {
   return { status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…', sets };
 }
 
-/** The unsubmitted changes to the selected element, in any scope. */
+/** The unsubmitted changes to the selected elements, in any scope. */
 function elementDrafts(model: Board) {
-  const selected = model.selected;
-  if (!selected) return [];
-  const { identity } = selected;
-  return unsubmitted(model.changes, model.queue).filter(change => change.app === model.app && change.variant === selected.variant
-    && change.element.anchor === identity.anchor && change.element.path === identity.path
-    && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey));
+  const targets = targetsOf(model);
+  return unsubmitted(model.changes, model.queue).filter(change => change.app === model.app && targets.some(({ variant, identity }) =>
+    change.variant === variant && change.element.anchor === identity.anchor && change.element.path === identity.path
+    && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)));
+}
+
+/**
+ * The text changes for the selected elements. "this" records one change per selected variant. "all" records one
+ * change on the first selection, and a change with no effect, which removes the draft, on each linked variant.
+ */
+function textChanges(model: Board, text: string, variants: TextVariants) {
+  return targetsOf(model).flatMap(target => target.ownText === null ? [] : [newChange(model, target, {
+    text: { before: target.ownText, after: variants === 'all' && target !== model.selected ? target.ownText : text, variants },
+  })]);
 }
 
 const saveText = Command.make('SaveReviewText', { args: { change: Change } }, ({ change }) => {
@@ -84,7 +96,7 @@ const saveText = Command.make('SaveReviewText', { args: { change: Change } }, ({
   return Effect.tryPromise(async () => Schema.decodeUnknownSync(Schema.Struct({ file: Schema.String }))(
     await sendQueueOperation(window.location.origin, { type: 'saveText', variant: change.variant, variants, before, after }),
   )).pipe(Effect.match({
-    onSuccess: ({ file }) => Message.TextSaved({ id: change.id, file, text: after }),
+    onSuccess: ({ file }) => Message.TextSaved({ id: change.id, variant: change.variant, file, text: after }),
     onFailure: error => Message.Status({ status: error.cause instanceof Error ? error.cause.message : 'The local queue is unavailable.' }),
   }));
 });
@@ -138,7 +150,7 @@ function updateLocation(model: Board) {
   return shareUrl.make(locationOf(model));
 }
 
-function newChange(model: Board, target: NonNullable<Board['selected']>, change: Partial<Pick<Change, 'style' | 'text' | 'note'>>): Change {
+function newChange(model: Board, target: Selected, change: Partial<Pick<Change, 'style' | 'text' | 'note'>>): Change {
   const { identity, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant, action } = target;
   return {
     id: '', updatedAt: '', app: model.app, variant,
@@ -184,7 +196,7 @@ const ReviewBoard = Html.component({
   init: ($) => {
     const initial: Board = {
       ...$.props.initial,
-      lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null,
+      lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null, linked: [],
       scope: defaultScope, textVariants: 'this', changes: $.props.changes, showChanges: true, note: '', status: '',
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
       viewedCommit: $.props.openedCommit,
@@ -199,7 +211,8 @@ const ReviewBoard = Html.component({
     HtmlSubscription.shortcuts([
       { key: 'c', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
       { key: 'C', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
-      ...(model.picking ? [{ key: 'Escape', whileTyping: true, message: Message.PickingEnded() }] : []),
+      ...(model.picking ? [{ key: 'Escape', whileTyping: true, message: Message.PickingEnded() }]
+        : model.selected ? [{ key: 'Escape', message: Message.ClearedSelection() }] : []),
     ]),
   ],
   update: {
@@ -250,7 +263,7 @@ const ReviewBoard = Html.component({
         case 'MissingChanged': {
           if (event.missing === model.missing.includes(variant)) return model;
           const next = { ...model, missing: event.missing ? [...model.missing, variant] : model.missing.filter(id => id !== variant) };
-          return next.selected && !focusFor(next).includes(next.selected.variant) ? clearSelection(next) : next;
+          return keepFocused(next, focusFor(next));
         }
         case 'Selected': {
           if (event.requestToken !== null && model.request?.token !== event.requestToken) return model;
@@ -260,7 +273,10 @@ const ReviewBoard = Html.component({
           return model.request?.token === event.requestToken
             ? $.evolve({ request: null, status: 'The element of this change is not on the page. The source may have changed.' })
             : model;
+        case 'LinkClicked':
+          return toggleLinked(model, variant, event.selection);
         case 'PickingKey':
+          if (event.cancel && !model.picking) return clearSelection(model);
           return $.evolve({ picking: event.cancel ? false : !model.picking });
         case 'ActionMissing':
           return model.request?.token === event.requestToken
@@ -271,7 +287,7 @@ const ReviewBoard = Html.component({
     ChoseAncestor: ($, { selector }) => {
       if (!$.model.selected) return $.model;
       const token = $.model.requestToken + 1;
-      return $.evolve({ selected: null, requestToken: token, request: {
+      return $.evolve({ selected: null, linked: [], requestToken: token, request: {
         variant: $.model.selected.variant, selector, token, scroll: false, scope: null, action: null,
       } });
     },
@@ -280,37 +296,34 @@ const ReviewBoard = Html.component({
       scope,
       note: $.model.selected ? findChange($.model, $.model.selected, scope, null)?.note ?? '' : '',
     }),
-    PropertyChanged: ($, { property, value }) => {
-      if (!$.model.selected) return $.model;
-      const before = valuesFor($.model.selected, $.model.scope).before[property];
-      const change = newChange($.model, $.model.selected, { style: { property, before, after: value.trim() }, note: null });
-      return $.run(recordChange.make({ change, request: false }));
-    },
-    StylesChanged: ($, { styles }) => {
-      const selected = $.model.selected;
-      if (!selected || !styles.length) return $.model;
-      const { before } = valuesFor(selected, $.model.scope);
-      const [first, ...rest] = styles.map(({ property, value }) => recordChange.make({
-        change: newChange($.model, selected, { style: { property, before: before[property], after: value.trim() }, note: null }),
-        request: false,
-      }));
-      return $.run(first, ...rest);
-    },
+    PropertyChanged: ($, { property, value }) => $.run(recordChanges.make({
+      changes: targetsOf($.model).map(target => newChange($.model, target, {
+        style: { property, before: valuesFor(target, $.model.scope).before[property], after: value.trim() },
+      })),
+      request: false,
+    })),
+    StylesChanged: ($, { styles }) => $.run(recordChanges.make({
+      changes: targetsOf($.model).flatMap(target => {
+        const { before } = valuesFor(target, $.model.scope);
+        return styles.map(({ property, value }) => newChange($.model, target, { style: { property, before: before[property], after: value.trim() } }));
+      }),
+      request: false,
+    })),
     HintOpened: ($, { id }) => $.evolve({ hint: id }),
     HintClosed: ($, { id }) => $.model.hint === id ? $.evolve({ hint: null }) : $.model,
     NoteEdited: ($, { note }) => $.evolve({ note }),
     NoteSaved: ($) => {
-      if (!$.model.selected) return $.model;
       const note = $.model.note.trim();
-      const change = newChange($.model, $.model.selected, { style: null, note });
-      return $.evolve({ status: '' }).run(recordChange.make({ change, request: false }));
+      const changes = targetsOf($.model).map(target => newChange($.model, target, { note }));
+      return $.evolve({ status: '' }).run(recordChanges.make({ changes, request: false }));
     },
     RequestChange: ($) => {
       const { selected, queue, queueBusy } = $.model;
       if (!selected || !queue || queueBusy) return $.model;
       const note = $.model.note.trim();
       if (note && note !== findChange($.model, selected, $.model.scope, null)?.note) {
-        return $.evolve({ status: '' }).run(recordChange.make({ change: newChange($.model, selected, { style: null, note }), request: true }));
+        const changes = targetsOf($.model).map(target => newChange($.model, target, { note }));
+        return $.evolve({ status: '' }).run(recordChanges.make({ changes, request: true }));
       }
       const entries = elementDrafts($.model);
       if (!entries.length) return $.evolve({ status: 'Nothing to request yet. Write a note or change a value first.' });
@@ -318,10 +331,14 @@ const ReviewBoard = Html.component({
       if (!sets.length) return $.evolve({ status });
       return $.evolve({ queueBusy: true, status }).run(QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }));
     },
-    ChangeCommitted: ($, { change, request }) => {
-      const remove = change.style ? !change.style.after || change.style.after === change.style.before
-        : change.text ? change.text.after === change.text.before : !change.note;
-      const changes = remove ? $.model.changes.filter(entry => changeKey(entry) !== changeKey(change)) : upsertChange($.model.changes, change);
+    ChangesCommitted: ($, { changes: committed, request }) => {
+      const changes = committed.reduce((list, change) => {
+        const remove = change.style ? !change.style.after || change.style.after === change.style.before
+          : change.text ? change.text.after === change.text.before : !change.note;
+        return remove ? list.filter(entry => changeKey(entry) !== changeKey(change)) : upsertChange(list, change);
+      }, $.model.changes);
+      const change = committed[0];
+      if (!change) return $.model;
       const queue = $.model.queue;
       if (request && queue && !$.model.queueBusy) {
         const next = { ...$.model, changes };
@@ -335,28 +352,26 @@ const ReviewBoard = Html.component({
       const status = change.style || change.text ? undefined : change.note ? 'Note saved.' : 'Note removed.';
       return $.evolve({ changes }).run(persist.make(status ? { changes, status } : { changes }));
     },
-    TextEdited: ($, { text }) => {
-      const { selected } = $.model;
-      if (selected?.ownText == null) return $.model;
-      const change = newChange($.model, selected, { text: { before: selected.ownText, after: text, variants: $.model.textVariants } });
-      return $.run(recordChange.make({ change, request: false }));
-    },
+    TextEdited: ($, { text }) => $.model.selected?.ownText == null ? $.model
+      : $.run(recordChanges.make({ changes: textChanges($.model, text, $.model.textVariants), request: false })),
     TextVariantsChanged: ($, { variants }) => {
       const existing = $.model.selected && findChange($.model, $.model.selected, $.model.scope, '#text');
       return existing?.text
-        ? $.evolve({ textVariants: variants }).run(recordChange.make({ change: { ...existing, text: { ...existing.text, variants } }, request: false }))
+        ? $.evolve({ textVariants: variants }).run(recordChanges.make({ changes: textChanges($.model, existing.text.after, variants), request: false }))
         : $.evolve({ textVariants: variants });
     },
     SaveText: ($) => {
-      const change = $.model.selected && findChange($.model, $.model.selected, $.model.scope, '#text');
-      if (!change?.text) return $.evolve({ status: 'Change the text first.' });
-      if (!change.text.after.trim()) return $.evolve({ status: 'The text cannot be empty.' });
-      return $.evolve({ status: 'Saving text…' }).run(saveText.make({ change }));
+      const changes = targetsOf($.model).flatMap(target => findChange($.model, target, $.model.scope, '#text') ?? []);
+      if (!changes.length) return $.evolve({ status: 'Change the text first.' });
+      if (changes.some(change => !change.text?.after.trim())) return $.evolve({ status: 'The text cannot be empty.' });
+      const [first, ...rest] = changes.map(change => saveText.make({ change }));
+      return $.evolve({ status: 'Saving text…' }).run(first, ...rest);
     },
-    TextSaved: ($, { id, file, text }) => {
+    TextSaved: ($, { id, variant, file, text }) => {
       const changes = $.model.changes.filter(change => change.id !== id);
-      const { selected } = $.model;
-      return $.evolve({ changes, selected: selected && { ...selected, ownText: text } })
+      const saved = (target: Selected) => target.variant === variant ? { ...target, ownText: text } : target;
+      const { selected, linked } = $.model;
+      return $.evolve({ changes, selected: selected && saved(selected), linked: linked.map(saved) })
         .run(persist.make({ changes, status: `Text saved in ${file}. Review and commit it with git.` }));
     },
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
@@ -440,7 +455,8 @@ const ReviewBoard = Html.component({
     const scale = Math.min(1, Math.max(0, available / width));
     const height = heights[width];
     const focusNames = groups.filter(group => focus.includes(group.id)).map(group => group.name);
-    const variantName = groups.find(group => group.id === selected?.variant)?.name ?? '';
+    const targets = targetsOf(model);
+    const variantName = new Intl.ListFormat('en').format(targets.map(target => groups.find(group => group.id === target.variant)?.name ?? target.variant));
     const startLinks = groups[0]?.links ?? [];
 
     return h.div.class('board').children(
@@ -484,9 +500,13 @@ const ReviewBoard = Html.component({
             const hasRoute = routed.includes(group.id);
             const src = frameUrl(h.props.base, group.entry, scenario, hasRoute ? path : lastShared);
             const returnPath = lastShared !== path ? lastShared : '/';
+            const target = targets.find(entry => entry.variant === group.id);
+            const targetSelector = target ? selectorFor(target.identity, model.scope.instances) : null;
+            const linkable = focused && selected !== null && selected.variant !== group.id;
+            const tag = !focused ? ' · standby' : target ? ' · selected' : linkable ? ' · click to select here too' : '';
             return h.figure.key(group.id).class('frame').children(
               h.figcaption(
-                h.strong(group.name, !focused && h.span.class('standby-tag').children(' · standby')),
+                h.strong(group.name, tag && h.span.class('standby-tag').children(tag)),
                 h.a.attrs({ href: src, target: '_blank', rel: 'noreferrer' }).children('Open in tab'),
               ),
               h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
@@ -499,9 +519,10 @@ const ReviewBoard = Html.component({
                       css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
                       texts: model.showChanges ? textDrafts(unsubmitted(model.changes, model.queue), app, group.id) : [],
                       picking: picking && focused,
-                      selected: selected?.variant === group.id ? selectorFor(selected.identity, model.scope.instances) : null,
-                      forced: selected?.variant === group.id && model.scope.interaction !== 'base'
-                        ? { selector: selectorFor(selected.identity, model.scope.instances), interaction: model.scope.interaction } : null,
+                      link: linkable ? { selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), linked: Boolean(target) } : null,
+                      selected: targetSelector,
+                      forced: targetSelector && model.scope.interaction !== 'base'
+                        ? { selector: targetSelector, interaction: model.scope.interaction } : null,
                       request: request?.variant === group.id ? request : null,
                     },
                   },
@@ -511,6 +532,7 @@ const ReviewBoard = Html.component({
                     Selected: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Selected' } }),
                     SelectionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'SelectionMissing' } }),
                     ActionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'ActionMissing' } }),
+                    LinkClicked: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'LinkClicked' } }),
                     PickingKey: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'PickingKey' } }),
                   },
                 }),

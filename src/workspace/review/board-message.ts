@@ -29,8 +29,8 @@ export const Message = UiSchema.TaggedEnum({
   HintClosed: { id: Schema.String },
   NoteEdited: { note: Schema.String },
   NoteSaved: {},
-  /** `request` submits the selected element's changes after the change is saved. */
-  ChangeCommitted: { change: Change, request: Schema.Boolean },
+  /** One change per selected variant. `request` submits the selected elements' changes after they are saved. */
+  ChangesCommitted: { changes: Schema.Array(Change), request: Schema.Boolean },
   /** Saves the note, then submits every change to the selected element as one request. */
   RequestChange: {},
   /** The element's own text, edited in the Text field. */
@@ -38,7 +38,7 @@ export const Message = UiSchema.TaggedEnum({
   TextVariantsChanged: { variants: TextVariants },
   /** Writes the selected element's text change to source through the dev server. */
   SaveText: {},
-  TextSaved: { id: Schema.String, file: Schema.String, text: Schema.String },
+  TextSaved: { id: Schema.String, variant: Schema.String, file: Schema.String, text: Schema.String },
   ShowChanges: { show: Schema.Boolean },
   Reveal: { change: Change },
   Remove: { id: Schema.String },

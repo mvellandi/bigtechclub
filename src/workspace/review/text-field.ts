@@ -17,7 +17,7 @@ export function textField(c: Ctx) {
     iconChoices(c, {
       id: 'text-variants', label: 'Text applies to', value: model.textVariants,
       choices: [
-        { value: 'this', label: 'This variant', icon: Square },
+        { value: 'this', label: model.linked.length ? 'Selected variants' : 'This variant', icon: Square },
         { value: 'all', label: 'All variants', icon: Layers },
       ],
       choose: value => Message.TextVariantsChanged({ variants: value === 'all' ? 'all' : 'this' }),
