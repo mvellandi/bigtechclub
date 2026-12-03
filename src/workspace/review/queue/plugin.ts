@@ -11,6 +11,7 @@ import { openQueue } from './store.ts';
 import { batchEngine } from './batch-engine.ts';
 import { textWrites } from './text-source.ts';
 import { candidatePreview } from './candidate-preview.ts';
+import { integrationChecks } from './integration-checks.ts';
 
 function previewUrl(raw: string) {
   const url = new URL(raw, 'http://localhost');
@@ -104,7 +105,10 @@ export function reviewQueuePlugin(root: string): Plugin {
           server.ws.send({ type: 'custom', event: queueChangedEvent });
         });
       }, 2000);
-      const engine = batchEngine({ root, store, worktrees: join(directory, 'worktrees') });
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const engine = batchEngine({ root, store, worktrees: join(directory, 'worktrees'),
+        ...(!memory && process.env.BIGTECHCLUB_TEST_INTEGRATION !== '1' ? { checks: integrationChecks(root, directory) } : {}),
+      });
       // Before Vite's own middleware, so the candidate's pages and modules come from its server.
       server.middlewares.use(candidates.middleware);
       server.middlewares.use(queueService({

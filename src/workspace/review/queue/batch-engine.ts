@@ -32,11 +32,7 @@ export function batchEngine(options: {
 }) {
   const { root, store, worktrees } = options;
   const scope = options.scope ?? scopeOf;
-  // The default check: the integration commit changes exactly the candidate's files.
-  const checks = options.checks ?? (({ head, commit, files }) => {
-    const changed = git.changedPaths(root, head, commit);
-    return changed.join('\n') === [...files].sort().join('\n') ? null : `The merged result changes ${changed.join(', ')}.`;
-  });
+  const checks = options.checks ?? (() => null);
   let queue = Promise.resolve();
   /** Runs one operation at a time, so two Verify clicks cannot interleave. */
   const serial = <A>(operation: () => A) => {
@@ -71,6 +67,12 @@ export function batchEngine(options: {
       message: message(batch, textTitle(batch.input)), ref: integrationRef(batch),
     });
     if (result.status === 'stale') return store().batches.prepared(ref, result);
+    // This invariant applies even when a caller supplies additional integration checks.
+    const changed = git.changedPaths(root, result.head, result.commit);
+    if (changed.join('\n') !== [...batch.files].sort().join('\n')) {
+      return store().batches.prepared(ref, { status: 'failed', head: result.head,
+        reason: `The merged result changes ${changed.join(', ')}.` });
+    }
     let failure: string | null;
     try {
       failure = await checks({ head: result.head, commit: result.commit, files: batch.files });

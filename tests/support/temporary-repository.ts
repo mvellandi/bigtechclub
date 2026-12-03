@@ -21,6 +21,7 @@ export async function temporaryRepository(port: number): Promise<TemporaryReposi
   }
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOME: join(directory, 'home'),
+    BIGTECHCLUB_TEST_INTEGRATION: '1',
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
   };
   delete env.BIGTECHCLUB_TEST_QUEUE;
