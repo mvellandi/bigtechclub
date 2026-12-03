@@ -18,7 +18,8 @@ Terms:
 | `tests/production/` | Playwright checks of the production build. Command: `npm run test:previews:production`. |
 | `playwright.config.ts` | The development preview suite starts Vite on port 4174. Set `PREVIEW_PORT` to use another port, for example in a second worktree. |
 | `tests/support/` | Code shared by the Playwright suites: `browser.ts` with `test`, `expect`, and `waitForSettled`. |
-| `scripts/` | `visual-baseline.mjs` (baseline from a git ref) and `list-previews.mjs` (named preview paths). |
+| `scripts/` | `visual-baseline.mjs` (baseline from a git ref), `list-previews.mjs` (named preview paths), and `check-job-protocol.mjs` (the job protocol model check). |
+| `specs/` | Quint models. `job-protocol.qnt` models the review queue's job protocol: claims, reports, Verify, Reject, integration, and retry. Command: `npm run spec:check` (simulation) or `npm run spec:check -- verify` (exhaustive bounded check with Apalache; needs the Java from `mise.toml`). |
 | `src/workspace/` | Development tools: the launcher, the experience registry (`experiences.dev.ts`), the review board (`review/`), and the workspace bridge (`bridge.dev.ts`). |
 | `src/<app>/manifest.dev.ts`, `src/<app>/variants.dev.ts` | Each app's variants and named previews. They stay with the app. |
 | `src/data/` | Fixture data: schemas (`domain.ts`), Query services and fixture Layers (`club-fixtures.ts`, `twitter-fixtures.ts`), Club Web JSON (`fixtures/`), and Club Web scenario names (`scenarios.ts`). A variant that has its own fixture JSON or scenario names keeps them in its variant files. The `scenario` query parameter selects a scenario. |
@@ -32,6 +33,7 @@ Terms:
 | Appearance does not change unexpectedly | `npm run test:visual` (Playwright `toHaveScreenshot`) with the settled signal |
 | Behavior of flows and components | `Play`, `Story`, and `Scene` tests in `tests/unit/` |
 | Behavior and failures in the real browser | Preview tests with the message log failure check |
+| The job protocol keeps its invariants under any order of steps | `npm run spec:check`; each mutant module must fail |
 | Effect coding defects, such as an Effect that is never run | `@effect/tsgo` diagnostics in `npm run typecheck` |
 | Focused interaction question | T3 browser tools |
 | Wrong component, wrong state, or a Command that does not end | Effect UI DevTools overlay, or its MCP tools |

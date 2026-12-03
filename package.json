@@ -16,7 +16,8 @@
     "test:visual:baseline": "node scripts/visual-baseline.mjs",
     "test:visual": "playwright test --config playwright.visual.config.ts",
     "review:queue": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/review-queue.ts",
-    "previews:list": "node scripts/list-previews.mjs"
+    "previews:list": "node scripts/list-previews.mjs",
+    "spec:check": "node scripts/check-job-protocol.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
@@ -24,6 +25,7 @@
     "@effect/tsgo": "0.68.1",
     "@effect/ui-devtools": "4.2.0",
     "@effect/vitest": "4.2.0",
+    "@informalsystems/quint": "0.33.1",
     "@playwright/test": "^1.65.1",
     "@types/pngjs": "6.0.5",
     "@types/react": "^19.3.0",
