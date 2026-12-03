@@ -1,5 +1,8 @@
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
+import { Copy, Download, Send, Trash2, type IconNode } from 'lucide';
+import { icon } from '../../ui/icon';
+import { tip } from './controls/controls';
 import { appFor, type Board } from './board-state';
 import { Message } from './board-message';
 import { interactionLabel, mediaLabel, type Change } from './change-set';
@@ -116,6 +119,10 @@ export function changesView(h: Html.H<Message>, model: Board) {
     groups.length === 0 && h.p.class('hint').children('Edits and notes are saved here per variant, across pages. They stay in this browser until you remove them.'),
     groups.map(group => {
       const changes = entries.filter(change => change.variant === group.id);
+      const action = (id: string, label: string, glyph: IconNode, message: Message, disabled = false) =>
+        tip({ h, model }, `changes:${group.id}:${id}`, label, tooltip => tooltip.trigger(h.button.class('icon-button').attrs({
+          type: 'button', 'aria-label': label,
+        }).disabled(disabled)).on('click', message).children(icon(h, glyph, { size: 16 })));
       return h.section.key(group.id).class('change-group').attr('aria-label', `${group.name} changes`).children(
         h.details.children(
           h.summary(group.name, ' ', h.span(`· ${changes.length}`)),
@@ -133,14 +140,13 @@ export function changesView(h: Html.H<Message>, model: Board) {
             h.button.class('remove').attrs({ type: 'button', 'aria-label': `Remove change to ${change.element.label}` })
               .on('click', Message.Remove({ id: change.id })).children('✕'),
           ))),
-          h.div.class('actions').children(
-            Button(h, {
-              props: { disabled: model.queueBusy || !model.queue },
-              onPress: Message.SubmitChanges({ variant: group.id }),
-            }).children('Submit change set'),
-            h.button.attr('type', 'button').on('click', Message.Copy({ entries: changes })).children('Copy change set'),
-            h.button.attr('type', 'button').on('click', Message.Download({ entries: changes })).children('Download'),
-            h.button.attr('type', 'button').on('click', Message.RemoveVariant({ variant: group.id, name: group.name })).children('Remove all'),
+          h.div.class('set-actions').children(
+            h.div.children(
+              action('submit', 'Submit change set', Send, Message.SubmitChanges({ variant: group.id }), model.queueBusy || !model.queue),
+              action('copy', 'Copy change set', Copy, Message.Copy({ entries: changes })),
+              action('download', 'Download change set', Download, Message.Download({ entries: changes })),
+            ),
+            action('remove', `Remove all ${group.name} changes`, Trash2, Message.RemoveVariant({ variant: group.id, name: group.name })),
           ),
         ),
       );

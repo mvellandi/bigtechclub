@@ -84,6 +84,10 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 .change-group li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .5rem; padding-bottom: .5rem; border-bottom: 1px solid var(--muted); font-size: .875rem; }
 .change-group li > * { grid-column: 1; overflow-wrap: anywhere; }
 .change-group li .remove { grid-column: 2; grid-row: 1 / span 3; align-self: start; padding: .1rem .4rem; }
+.set-actions { display: flex; justify-content: space-between; align-items: center; }
+.set-actions > div { display: flex; gap: .25rem; }
+.set-actions .tip { display: contents; }
+.set-actions .icon-button { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; }
 .link { padding: 0; border: 0; background: none; text-align: start; text-decoration: underline; text-underline-offset: .2em; font-weight: 600; }
 .where { color: #5b5272; }
 
