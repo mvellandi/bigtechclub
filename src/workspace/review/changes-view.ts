@@ -152,6 +152,9 @@ function batchView(h: Html.H<Message>, model: Board, batch: BatchRecord) {
   }).children(label);
   const verifiable = batch.status === 'candidate' || batch.status === 'accepting' || batch.status === 'prepared';
   const retryable = ['blocked', 'stale', 'failed'].includes(batch.status);
+  // Compare shows the candidate next to the accepted base. Close it with the same button.
+  const comparable = batch.candidate !== null && (verifiable || retryable);
+  const compared = model.compare?.ref.id === batch.id && model.compare.ref.revision === batch.revision;
   return h.details.key(batch.id + ':' + batch.revision).class('request').children(
     h.summary('Text · ', input.before, ' → ', h.strong(input.after), ' ', h.span.class('status').children('· ' + batchLabels[batch.status])),
     h.ul(
@@ -161,6 +164,9 @@ function batchView(h: Html.H<Message>, model: Board, batch: BatchRecord) {
     ),
     batch.reason && h.p(batch.reason),
     (verifiable || retryable || batch.status === 'queued') && h.div.class('actions').children(
+      comparable && Button(h, {
+        onPress: compared ? Message.CompareClosed() : Message.CompareBatch({ ref, candidate: batch.candidate!, variant: input.variants[0] }),
+      }).attr('aria-pressed', compared ? 'true' : 'false').children('Compare'),
       verifiable && button('verify', batch.status === 'candidate' ? 'Verify and commit' : 'Verify again'),
       batch.status === 'candidate' && button('reject', 'Reject'),
       retryable && button('resubmit', 'Apply again'),

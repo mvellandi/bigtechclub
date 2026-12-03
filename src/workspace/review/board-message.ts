@@ -66,6 +66,14 @@ export const Message = UiSchema.TaggedEnum({
   RequestReopened: { changes: Schema.Array(Change) },
   ReviewRequest: { ref: Reference, status: Schema.Literals(['verified', 'rejected']) },
   BatchAction: { action: Schema.Literals(['verify', 'reject', 'withdraw', 'resubmit']), ref: Reference, candidate: Schema.NullOr(Schema.String) },
+  /** Shows the batch's candidate next to the accepted base. */
+  CompareBatch: { ref: Reference, candidate: Schema.String, variant: Schema.String },
+  CompareOpened: { ref: Reference, candidate: Schema.String, path: Schema.String },
+  CompareFailed: { ref: Reference, error: Schema.String },
+  /** An event of a compare pane. The board follows its navigation only. */
+  CompareFrame: { variant: Schema.String, event: FrameEvent },
+  CompareVariantChosen: { variant: Schema.String },
+  CompareClosed: {},
   QueueUpdated: { queue: QueueView, status: Schema.String, place: QueuePlace },
   QueueFailed: { status: Schema.String, place: QueuePlace },
   Status: { status: Schema.String },

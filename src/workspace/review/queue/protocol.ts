@@ -3,6 +3,9 @@ import { Change, Theme, mediaOptions } from '../change-set.ts';
 import { editableProperties } from '../properties.ts';
 
 export const queuePath = '/__review_queue';
+/** The board's server forwards this path to the active candidate's preview server (candidate-preview.ts). */
+export const candidatePrefix = '/__candidate/';
+export const candidatePath = (batch: string) => `${candidatePrefix}${encodeURIComponent(batch)}/`;
 export const Commit = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/));
 const NonEmpty = Schema.String.check(Schema.isPattern(/\S/));
 const Revision = Schema.Int.check(Schema.isGreaterThan(0));
@@ -90,6 +93,9 @@ export const QueueView = Schema.Struct({
   batches: Schema.Array(BatchRecord),
 });
 export type QueueView = typeof QueueView.Type;
+/** The candidate preview that runs: the board loads its pages at `path`. */
+export const CandidateView = Schema.Struct({ id: NonEmpty, revision: Revision, candidate: Commit, path: NonEmpty });
+export type CandidateView = typeof CandidateView.Type;
 
 export class QueueError extends Error {
   readonly status: number;
@@ -141,6 +147,9 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('withdrawBatch'), ref: Reference }),
   /** Applies the same edit again as a new revision on the current main. */
   Schema.Struct({ type: Schema.Literal('resubmitBatch'), ref: Reference }),
+  /** Starts the preview of the batch's candidate. Only one candidate preview runs at a time. */
+  Schema.Struct({ type: Schema.Literal('openCandidate'), ref: Reference }),
+  Schema.Struct({ type: Schema.Literal('closeCandidate') }),
   /** Every event of one batch: its ledger. */
   Schema.Struct({ type: Schema.Literal('ledger'), id: NonEmpty }),
   Schema.Struct({ type: Schema.Literal('report'), ref: Reference, token: NonEmpty, report: Report }),

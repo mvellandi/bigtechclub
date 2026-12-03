@@ -4,7 +4,7 @@ import { StateAction, type PreviewGroup, type StateStep } from '../manifest';
 import { Change, Scope, changeKind, textScope } from './change-set';
 import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
-import { QueueView, TextOption } from './queue/protocol';
+import { QueueView, Reference, TextOption } from './queue/protocol';
 import { InspectorId, readInspector } from './inspectors';
 
 export const Width = Schema.Literals([390, 768, 1280]);
@@ -78,6 +78,13 @@ export const Board = Schema.Struct({
   queue: Schema.NullOr(QueueView),
   queueBusy: Schema.Boolean,
   queueStatus: Schema.String,
+  /**
+   * The text batch whose candidate the frames show next to the accepted base, in one variant, with drafts off.
+   * `path` is where the board's server serves the candidate. It is null while the candidate preview starts.
+   */
+  compare: Schema.NullOr(Schema.Struct({
+    ref: Reference, candidate: Schema.String, variant: Schema.String, path: Schema.NullOr(Schema.String), error: Schema.NullOr(Schema.String),
+  })),
   /** The checkout commit that the previews show. It follows the queue's commit after a merge. */
   viewedCommit: Schema.NullOr(Schema.String),
   columnWidth: Schema.Finite,

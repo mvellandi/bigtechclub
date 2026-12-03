@@ -34,6 +34,9 @@ export function removeWorktree(root: string, path: string) {
   }
 }
 
+/** Forgets the worktrees whose directories are gone. */
+export const pruneWorktrees = (root: string) => git(root, ['worktree', 'prune']);
+
 /** Freezes the worktree's files as a commit on the base and pins it. Returns the commit and its changed paths. */
 export function freeze(root: string, worktree: string, base: string, ref: string, message: string) {
   git(worktree, ['add', '-A']);

@@ -1,7 +1,8 @@
 import { Command, Component, Head, Mount } from 'effect/ui';
 import { BrowserHost, Html, HtmlSubscription } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
-import { Monitor, Smartphone, Tablet } from 'lucide';
+import { Monitor, Smartphone, Tablet, X } from 'lucide';
+import { icon } from '../../ui/icon';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
@@ -13,15 +14,15 @@ import {
   Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textGroups, textScope, upsertChange,
 } from './change-set';
 import { changesView } from './changes-view';
-import { iconChoices } from './controls/controls';
+import { iconChoices, tip } from './controls/controls';
 import { inspector } from './inspector';
 import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
-import { batchStatus, currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
+import { batchStatus, closedBatchStatuses, currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
-import { BatchRecord, Commit, TextEdit, TextOption, queueChangedEvent } from './queue/protocol';
+import { BatchRecord, CandidateView, Commit, Reference, TextEdit, TextOption, queueChangedEvent } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -116,6 +117,33 @@ const planText = Command.make('PlanReviewText', {
     onFailure: error => Message.TextPlanned({ key, options: [], error: failure(error) }),
   })));
 
+/** Starts the batch's candidate preview. The queue answers when the preview serves pages. */
+const openCandidate = Command.make('OpenReviewCandidate', { args: { ref: Reference } }, ({ ref }) =>
+  Effect.tryPromise(async () => Schema.decodeUnknownSync(CandidateView)(
+    await sendQueueOperation(window.location.origin, { type: 'openCandidate', ref }),
+  )).pipe(Effect.match({
+    onSuccess: view => Message.CompareOpened({ ref, candidate: view.candidate, path: view.path }),
+    onFailure: error => Message.CompareFailed({ ref, error: failure(error) }),
+  })));
+
+/** Stops the candidate preview. A failure leaves it to stop with the next one or with the dev server. */
+const closeCandidate = Command.make('CloseReviewCandidate', {}, () =>
+  Effect.tryPromise(() => sendQueueOperation(window.location.origin, { type: 'closeCandidate' })).pipe(Effect.match({
+    onSuccess: () => Component.noop,
+    onFailure: () => Component.noop,
+  })));
+
+/** Ends the comparison when its batch closes, or gets a new revision or candidate. */
+function keepCompare(model: Board) {
+  const { compare } = model;
+  if (!compare || !model.queue) return { model, commands: [] };
+  const batch = model.queue.batches.find(batch => batch.id === compare.ref.id);
+  if (batch && batch.revision === compare.ref.revision && batch.candidate === compare.candidate && !closedBatchStatuses.includes(batch.status)) {
+    return { model, commands: [] };
+  }
+  return { model: { ...model, compare: null }, commands: [closeCandidate.make({})] };
+}
+
 /** Asks the queue for the plan of each text group that has none yet. Returns the model with those plans pending. */
 function withPlans(model: Board) {
   const groups = textGroups(unsubmitted(model.changes, model.queue), model.app).filter(group => !(group.plan in model.textPlans));
@@ -209,6 +237,50 @@ function designSwitch(h: Html.H<Message>, model: Board) {
   );
 }
 
+type Compare = NonNullable<Board['compare']>;
+
+/**
+ * The accepted base and the batch's candidate of one variant, side by side, with drafts off. Each pane has its own
+ * source: the board's dev server, and the candidate's dev server behind `compare.path`. Navigation in either pane
+ * moves the board's path, so both panes show the same page.
+ */
+function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: { base: string; width: number; height: number; scale: number }) {
+  const { base: origin, width, height, scale } = size;
+  const groups = appFor(model.app).groups;
+  const group = groups.find(entry => entry.id === compare.variant) ?? groups[0];
+  const path = !group.routeAt || group.routeAt(model.path) !== undefined ? model.path : '/';
+  const config = {
+    path, css: '', texts: [], picking: false, link: null, selected: null, selectedPath: null, forced: null, request: null,
+  };
+  const pane = (side: 'base' | 'candidate', label: string, base: string | null, commit: string | null) => {
+    const src = base && frameUrl(base, group.entry, model.scenario, path);
+    return h.figure.key(side).class('frame').children(
+      h.figcaption(
+        h.strong(group.name, h.span.class('standby-tag').children(' · ' + label)),
+        src && h.a.attrs({ href: src, target: '_blank', rel: 'noreferrer' }).children('Open in tab'),
+      ),
+      h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
+        src ? PreviewFrame(h, {
+          key: `${side}:${group.id}:${width}:${model.scenario}:${commit ?? ''}`,
+          props: { title: `${group.name} ${label} at ${width} px`, src, width, height, scale, inert: false, config },
+          onEmit: event => Message.CompareFrame({ variant: group.id, event }),
+        }) : h.p.class('compare-status').attr('role', 'status').children(compare.error ?? 'Starting the candidate preview…'),
+      ),
+    );
+  };
+  return [
+    h.div.class('compare-bar').attrs({ role: 'group', 'aria-label': 'Compare' }).children(
+      h.label('Variant', h.select.value(group.id).on('change', ({ value }) => Message.CompareVariantChosen({ variant: value }))
+        .children(groups.map(entry => h.option.attr('value', entry.id).children(entry.name)))),
+      tip({ h, model }, 'compare:close', 'Close comparison', tooltip => tooltip.trigger(h.button.class('icon-button').attrs({
+        type: 'button', 'aria-label': 'Close comparison',
+      })).on('click', Message.CompareClosed()).children(icon(h, X, { size: 16 }))),
+    ),
+    pane('base', 'accepted', origin, model.viewedCommit),
+    pane('candidate', 'candidate', compare.path && origin + compare.path.slice(1), compare.candidate),
+  ];
+}
+
 const ReviewBoard = Html.component({
   name: 'ReviewBoard',
   props: Schema.Struct({
@@ -226,7 +298,7 @@ const ReviewBoard = Html.component({
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null, linked: [],
       scope: defaultScope, linkAll: false, linkToken: 0, unlinkable: [], textPlans: {}, changes: $.props.changes, showChanges: true, note: '', status: '',
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
-      viewedCommit: $.props.openedCommit,
+      compare: null, viewedCommit: $.props.openedCommit,
     };
     const planned = withPlans(initial);
     return $.set(planned.model).run(updateLocation(initial),
@@ -422,6 +494,26 @@ const ReviewBoard = Html.component({
     },
     // The draft stays until its batch closes. The queue sync below holds it in the batch.
     TextSaved: ($, { status }) => $.evolve({ status }).run(QueueCommand.make({ action: { type: 'sync' } })),
+    CompareBatch: ($, { ref, candidate, variant }) =>
+      $.evolve({ compare: { ref, candidate, variant, path: null, error: null }, picking: false }).run(openCandidate.make({ ref })),
+    CompareOpened: ($, { ref, candidate, path }) => {
+      const { compare } = $.model;
+      if (compare?.ref.id !== ref.id || compare.ref.revision !== ref.revision || compare.candidate !== candidate) return $.model;
+      return $.evolve({ compare: { ...compare, path, error: null } });
+    },
+    CompareFailed: ($, { ref, error }) => {
+      const { compare } = $.model;
+      if (compare?.ref.id !== ref.id || compare.ref.revision !== ref.revision) return $.model;
+      return $.evolve({ compare: { ...compare, error } });
+    },
+    // A compare pane only navigates: it has no selection, links, or drafts.
+    CompareFrame: ($, { variant, event }) => {
+      if (event._tag !== 'Navigated') return $.model;
+      const next = navigate($.model, event.path, variant);
+      return $.set(next).run(updateLocation(next));
+    },
+    CompareVariantChosen: ($, { variant }) => $.model.compare ? $.evolve({ compare: { ...$.model.compare, variant } }) : $.model,
+    CompareClosed: ($) => $.evolve({ compare: null }).run(closeCandidate.make({})),
     BatchAction: ($, { action, ref, candidate }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: `${action}Batch`, ref, candidate } })),
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
@@ -483,7 +575,9 @@ const ReviewBoard = Html.component({
       const base = { ...$.model, queue, changes: retireClosed($.model.changes, queue), viewedCommit: queue.commit, textPlans };
       const next = place === 'sync' ? base : { ...base, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) };
       const planned = withPlans(next);
-      return planned.commands.length ? $.set(planned.model).run(...planned.commands) : $.set(planned.model);
+      const compared = keepCompare(planned.model);
+      const commands = [...planned.commands, ...compared.commands];
+      return commands.length ? $.set(compared.model).run(...commands) : $.set(compared.model);
     },
     WithdrawRequest: ($, { ref }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: 'withdraw', ref } })),
@@ -504,7 +598,8 @@ const ReviewBoard = Html.component({
     const groups = activeGroups(model);
     const routed = routeFocus(groups, path, model.lead);
     const focus = focusFor(model, groups);
-    const columns = Math.max(groups.length, 1);
+    const { compare } = model;
+    const columns = compare ? 2 : Math.max(groups.length, 1);
     const available = model.columnWidth ? (model.columnWidth - (columns - 1) * 16) / columns : width;
     const scale = Math.min(1, Math.max(0, available / width));
     const height = heights[width];
@@ -540,7 +635,7 @@ const ReviewBoard = Html.component({
         h.button.attrs({
           type: 'button', 'aria-pressed': picking ? 'true' : 'false',
           'aria-keyshortcuts': 'Meta+Shift+C Control+Shift+C', title: 'Select element (⌘⇧C or Ctrl+Shift+C). Escape ends it.',
-        }).on('click', Message.PickingToggled())
+        }).disabled(compare !== null).on('click', Message.PickingToggled())
           .children(picking ? 'Selecting… click an element' : 'Select element'),
       ),
       h.p.class('board-state').attr('role', 'status').children(
@@ -549,7 +644,7 @@ const ReviewBoard = Html.component({
       ),
       h.div.class('board-body').children(
         h.div.class('frames').onMount(measure().pipe(Mount.map(width => Message.Resized({ width })))).children(
-          groups.map(group => {
+          compare ? comparePanes(h, model, compare, { base: h.props.base, width, height, scale }) : groups.map(group => {
             const focused = focus.includes(group.id);
             const hasRoute = routed.includes(group.id);
             const src = frameUrl(h.props.base, group.entry, scenario, hasRoute ? path : lastShared);

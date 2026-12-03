@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Operation, QueueError, decode, queuePath, type RequestRecord } from './protocol.ts';
+import { Operation, QueueError, decode, queuePath, type BatchRecord, type CandidateView, type RequestRecord } from './protocol.ts';
 import type { batchEngine } from './batch-engine.ts';
 import type { openQueue } from './store.ts';
 
@@ -29,7 +29,7 @@ async function readOperation(req: IncomingMessage) {
 const revisionKey = (request: RequestRecord) => `${request.id}:${request.revision}`;
 
 export function queueService({
-  store, commit, includes, loadPreviewValidator, batches, changed = () => {}, dispatch = () => {},
+  store, commit, includes, loadPreviewValidator, batches, candidates, changed = () => {}, dispatch = () => {},
 }: {
   store: () => ReturnType<typeof openQueue>;
   commit: () => string;
@@ -38,6 +38,8 @@ export function queueService({
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
   /** Runs text batches: Save text, Verify, Reject. */
   batches: Pick<ReturnType<typeof batchEngine>, 'planText' | 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit'>;
+  /** Runs the preview of one candidate for the board's panes. */
+  candidates?: { open: (batch: BatchRecord) => Promise<CandidateView>; close: () => void };
   /** Runs after an operation that changes the queue. */
   changed?: () => void;
   /** Tells the agent that a batch of requests waits. Runs once per Send to agent. */
@@ -62,7 +64,7 @@ export function queueService({
     }
     const operation = await readOperation(req);
     const result = await apply(operation);
-    if (!['history', 'list', 'ledger', 'planText'].includes(operation.type)) changed();
+    if (!['history', 'list', 'ledger', 'planText', 'openCandidate', 'closeCandidate'].includes(operation.type)) changed();
     return result;
   }
 
@@ -129,6 +131,15 @@ export function queueService({
         return batches.resubmit(operation.ref);
       case 'ledger':
         return queue.batches.ledger(operation.id);
+      case 'openCandidate': {
+        const batch = queue.batches.get(operation.ref.id);
+        if (!batch || batch.revision !== operation.ref.revision) throw new QueueError('The batch changed. Reload the board.', 409);
+        if (!candidates) throw new QueueError('This queue shows no candidates.', 409);
+        return candidates.open(batch);
+      }
+      case 'closeCandidate':
+        candidates?.close();
+        return {};
       case 'review':
         if (operation.review.status === 'verified' && operation.review.commit !== commit()) {
           throw new QueueError('The checkout changed. Reload the board.', 409);

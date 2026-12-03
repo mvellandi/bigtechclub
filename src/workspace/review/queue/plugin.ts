@@ -10,6 +10,7 @@ import { loopbackHosts, queueService } from './service.ts';
 import { openQueue } from './store.ts';
 import { batchEngine } from './batch-engine.ts';
 import { textWrites } from './text-source.ts';
+import { candidatePreview } from './candidate-preview.ts';
 
 function previewUrl(raw: string) {
   const url = new URL(raw, 'http://localhost');
@@ -87,6 +88,7 @@ export function reviewQueuePlugin(root: string): Plugin {
   }
 
   let headWatch: ReturnType<typeof setInterval> | undefined;
+  const candidates = candidatePreview({ root, directory });
 
   return {
     name: 'local-review-queue',
@@ -103,8 +105,10 @@ export function reviewQueuePlugin(root: string): Plugin {
         });
       }, 2000);
       const engine = batchEngine({ root, store, worktrees: join(directory, 'worktrees') });
+      // Before Vite's own middleware, so the candidate's pages and modules come from its server.
+      server.middlewares.use(candidates.middleware);
       server.middlewares.use(queueService({
-        store, commit, includes, dispatch: notifyAgent,
+        store, commit, includes, dispatch: notifyAgent, candidates,
         // The test queue never writes the checkout's git data. It checks the edit and stops.
         batches: memory ? {
           ...engine,
@@ -122,6 +126,7 @@ export function reviewQueuePlugin(root: string): Plugin {
     },
     closeServer() {
       clearInterval(headWatch);
+      candidates.close();
       db?.close();
       db = undefined;
     },
