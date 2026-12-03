@@ -24,8 +24,7 @@ export function variantChoice(c: Ctx) {
     choices: [
       { value: 'this', label: 'This variant', icon: AppWindow },
       {
-        value: 'all', label: 'All variants', icon: Layers, selection,
-        hint: selection === 'some' ? 'Some variants. Click to select all.' : 'All variants',
+        value: 'all', label: selection === 'some' ? 'Some variants selected. Select all variants.' : 'All variants', icon: Layers, selection,
       },
     ],
     choose: value => Message.VariantsChosen({ all: value === 'all' }),

@@ -983,7 +983,7 @@ test('All variants shows some variants after a click in one other preview, and a
   await page.goto('/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=layered&layer=1');
   const intro = (variant: string) => frame(page, variant).locator('.page-heading p.intro').first();
   const inspector = page.getByRole('region', { name: 'Inspector' });
-  const all = inspector.getByRole('button', { name: 'All variants' });
+  const all = inspector.getByRole('button', { name: /^(All variants|Some variants selected\. Select all variants\.)$/ });
   await page.getByRole('button', { name: 'Select element' }).click();
   await intro('Field Quest').click({ force: true });
   await waitForSettled(page);
@@ -993,15 +993,19 @@ test('All variants shows some variants after a click in one other preview, and a
   await waitForSettled(page);
   await expect(page.locator('figcaption').filter({ hasText: 'Pocket Atlas' })).toContainText('selected');
   await expect(all).toHaveAttribute('data-selection', 'some');
+  await expect(all).toHaveAccessibleName('Some variants selected. Select all variants.');
   await expect(all).toHaveAttribute('aria-pressed', 'true');
   const color = (property: string) => all.evaluate((node, name) => getComputedStyle(node).getPropertyValue(name), property);
   await all.hover();
+  await expect(inspector.locator('.tip-popup').filter({ hasText: 'Some variants selected. Select all variants.' })).toBeVisible();
   await expect.poll(() => color('color')).toBe('rgb(91, 143, 232)');
 
-  await all.click();
+  await all.focus();
+  await page.keyboard.press('Enter');
   await waitForSettled(page);
   await expect(page.locator('figcaption').filter({ hasText: 'Reading Room' })).toContainText('selected');
   await expect(all).toHaveAttribute('data-selection', 'all');
+  await expect(all).toHaveAccessibleName('All variants');
   await page.mouse.move(0, 0);
   await expect.poll(() => color('background-color')).toBe('rgb(143, 182, 245)');
   await expect.poll(() => color('color')).toBe('rgb(58, 56, 66)');

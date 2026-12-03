@@ -47,7 +47,7 @@ export function tip(c: ControlCtx, id: string, label: string, draw: (tooltip: Ti
 }
 
 /** `selection` marks a pressed choice that covers only part of its value, for example some variants of All variants. */
-export interface Choice { value: string; label: string; icon: IconNode; hint?: string; selection?: string }
+export interface Choice { value: string; label: string; icon: IconNode; selection?: 'this' | 'some' | 'all' }
 
 /**
  * A row of icon buttons with one pressed value. `choose` returns the message for a chosen value.
@@ -64,7 +64,7 @@ export function iconChoices(c: ControlCtx, options: {
     props: { value: value && choices.some(choice => choice.value === value) ? [value] : [], items: choices.map(choice => ({ value: choice.value })), disabled },
     onEmit: ({ value: next }) => next[0] !== undefined ? choose(next[0]) : reselect && value ? choose(value) : undefined,
     view: group => group.root(h.div.class('choices').attr('aria-label', label)).children(
-      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.hint ?? choice.label, tooltip => group.item({
+      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.label, tooltip => group.item({
         element: tooltip.trigger(h.button.attrs({ 'aria-label': choice.label, 'data-selection': choice.selection })),
         value: choice.value,
       }).children(icon(h, choice.icon, { size: 16 })))),
