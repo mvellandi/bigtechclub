@@ -181,7 +181,7 @@ export function select(model: Board, variant: string, selection: typeof Selectio
   // Keep the chosen state only when authored rules style it on this element.
   const nextScope = selection.states.some(state => state.interaction === chosen.interaction) ? chosen : { ...chosen, interaction: 'base' as const };
   return {
-    ...model, selected, linked: [], linkAll: false, unlinkable: [], scope: nextScope, picking: false, status: '', request: null,
+    ...model, selected, linked: [], linkAll: false, linkToken: model.linkToken + 1, unlinkable: [], scope: nextScope, picking: false, status: '', request: null,
     note: findChange(model, selected, nextScope, null)?.note ?? '',
   };
 }

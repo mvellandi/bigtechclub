@@ -70,7 +70,7 @@ export const FrameConfig = Schema.Struct({
    * it without a click (All variants).
    */
   link: Schema.NullOr(Schema.Struct({
-    selector: Schema.String, text: Schema.NullOr(Schema.String), linked: Schema.Boolean, add: Schema.NullOr(Schema.Int),
+    selector: Schema.String, text: Schema.NullOr(Schema.String), linked: Schema.Boolean, add: Schema.NullOr(Schema.Int), token: Schema.Int,
   })),
   selected: Schema.NullOr(Schema.String),
   /** The page of the selected element. It differs from `path` when the variant redirects, for example to its contents. */
@@ -90,7 +90,7 @@ export const FrameEvent = UiSchema.TaggedEnum({
   /** The matching element for an `add` token of the link, or null when there is none. */
   Linked: { selection: Schema.NullOr(Selection), token: Schema.Int },
   /** Whether the preview has an element that matches the selection. Sent when it changes while a link is set. */
-  LinkAvailable: { available: Schema.Boolean },
+  LinkAvailable: { available: Schema.Boolean, token: Schema.Int },
   /** Board keys pressed inside the preview: Cmd/Ctrl+Shift+C toggles picking. Escape ends picking or the selection. */
   PickingKey: { cancel: Schema.Boolean },
 });
@@ -276,11 +276,18 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     const showDrafts = () => showTexts(doc, config.texts.filter(draft => draft.path === pathOf(win)));
 
     let available: boolean | undefined;
+    let previousLink: string | undefined;
     const checkLink = () => {
       const link = config.link;
       if (!link) {
         available = undefined;
+        previousLink = undefined;
         return;
+      }
+      const linkIdentity = JSON.stringify([link.selector, link.text, link.token]);
+      if (previousLink !== linkIdentity) {
+        previousLink = linkIdentity;
+        available = undefined;
       }
       const node = linkTarget();
       if (link.add !== null && link.add !== handledAdd && !link.linked) {
@@ -289,7 +296,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       }
       if (Boolean(node) !== available) {
         available = Boolean(node);
-        emit(FrameEvent.LinkAvailable({ available }));
+        emit(FrameEvent.LinkAvailable({ available, token: link.token }));
       }
       if (layer.isConnected && !config.picking) showLayer(link.linked ? 'remove' : available ? 'add' : 'none');
     };

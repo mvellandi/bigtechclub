@@ -385,6 +385,7 @@ const ReviewBoard = Html.component({
           return changes.length ? $.set(next).run(recordChanges.make({ changes, request: false })) : next;
         }
         case 'LinkAvailable': {
+          if (event.token !== model.linkToken) return model;
           const unlinkable = model.unlinkable.filter(id => id !== variant);
           return $.evolve({ unlinkable: event.available ? unlinkable : [...unlinkable, variant] });
         }
@@ -672,7 +673,7 @@ const ReviewBoard = Html.component({
                       picking: picking && focused,
                       link: linkable ? {
                         selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), text: selected.ownText,
-                        linked: Boolean(target), add: model.linkAll ? model.linkToken : null,
+                        linked: Boolean(target), add: model.linkAll ? model.linkToken : null, token: model.linkToken,
                       } : null,
                       selected: targetSelector,
                       selectedPath: target?.path ?? null,

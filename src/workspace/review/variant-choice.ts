@@ -22,7 +22,7 @@ export function variantSelection(model: Board): 'this' | 'some' | 'all' {
 
 export function variantChoice(c: Ctx) {
   const { model } = c;
-  if (focusFor(model).length < 2) return null;
+  const hasOtherMatch = focusFor(model).some(id => id !== c.selected.variant && !model.unlinkable.includes(id));
   const selection = variantSelection(model);
   return iconChoices(c, {
     id: 'variants', label: 'Variants', value: selection === 'this' ? 'this' : 'all', reselect: true,
@@ -30,6 +30,7 @@ export function variantChoice(c: Ctx) {
       { value: 'this', label: 'This variant', icon: AppWindow },
       {
         value: 'all', label: selection === 'some' ? 'Some variants selected. Select all variants.' : 'All variants', icon: Layers, selection,
+        disabled: !hasOtherMatch,
       },
     ],
     choose: value => Message.VariantsChosen({ all: value === 'all' }),

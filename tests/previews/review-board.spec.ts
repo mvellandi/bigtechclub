@@ -1012,6 +1012,33 @@ test('All variants shows some variants after a click in one other preview, and a
   await expect.poll(() => color('color')).toBe('rgb(58, 56, 66)');
 });
 
+test('All variants is disabled when no other focused preview has a matching element', async ({ page }) => {
+  await page.goto('/review/?variants=reading-room,field-quest,pocket-atlas&width=390&path=/book&inspector=layered&layer=1');
+  const room = frame(page, 'Reading Room');
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const all = inspector.getByRole('button', { name: 'All variants' });
+  for (const selector of ['.rr-overline', '.rr-overline', '.rr-edition span:first-child']) {
+    await page.getByRole('button', { name: 'Select element' }).click();
+    await room.locator(selector).click({ force: true });
+    await waitForSettled(page);
+    await expect(page.locator('figcaption').filter({ hasText: 'Field Quest' })).toContainText('no matching element');
+    await expect(page.locator('figcaption').filter({ hasText: 'Pocket Atlas' })).toContainText('no matching element');
+    await expect(all).toBeDisabled();
+  }
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await room.locator('.rr-book-intro > p').click({ force: true });
+  await waitForSettled(page);
+  await expect(all).toBeEnabled();
+});
+
+test('All variants is disabled with one focused variant', async ({ page }) => {
+  await page.goto('/review/?variants=reading-room&width=390&path=/book&inspector=layered&layer=1');
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await frame(page, 'Reading Room').locator('.rr-book-intro > p').click({ force: true });
+  await waitForSettled(page);
+  await expect(page.getByRole('button', { name: 'All variants' })).toBeDisabled();
+});
+
 test('variant selection follows a Quint-generated action trace', async ({ page }) => {
   const trace: Array<{ action: string; scope: 'this' | 'some' | 'all'; selected: string[] }> = JSON.parse(
     await readFile('specs/traces/variant-selection.json', 'utf8'),
