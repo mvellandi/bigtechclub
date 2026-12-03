@@ -27,7 +27,7 @@ export function batchEngine(options: {
   /** Directory for the queue's own worktrees, outside the checkout. */
   worktrees: string;
   /** Checks on the integration commit. Returns a reason when a check fails. */
-  checks?: (input: { head: string; commit: string; files: readonly string[] }) => string | null;
+  checks?: (input: { head: string; commit: string; files: readonly string[] }) => string | null | Promise<string | null>;
   scope?: (name: string) => Scope;
 }) {
   const { root, store, worktrees } = options;
@@ -64,14 +64,19 @@ export function batchEngine(options: {
   }
 
   /** Applies the accepted change to the current head and runs the checks: prepared, stale, or failed. */
-  function prepareOnce(ref: Ref) {
+  async function prepareOnce(ref: Ref) {
     const batch = store().batches.get(ref.id)!;
     const result = git.prepare(root, {
       base: batch.base, candidate: batch.candidate!, files: batch.files, check: scope(batch.scope).check,
       message: message(batch, textTitle(batch.input)), ref: integrationRef(batch),
     });
     if (result.status === 'stale') return store().batches.prepared(ref, result);
-    const failure = checks({ head: result.head, commit: result.commit, files: batch.files });
+    let failure: string | null;
+    try {
+      failure = await checks({ head: result.head, commit: result.commit, files: batch.files });
+    } catch (error) {
+      failure = `Checks could not run: ${error instanceof Error ? error.message : String(error)}`;
+    }
     if (failure) return store().batches.prepared(ref, { status: 'failed', head: result.head, reason: failure });
     return store().batches.prepared(ref, result);
   }
@@ -88,10 +93,10 @@ export function batchEngine(options: {
   }
 
   /** Prepare, integrate, and record, from whatever step the batch is at. */
-  function finish(ref: Ref) {
+  async function finish(ref: Ref) {
     for (let round = 0; round < 8; round++) {
       const batch = store().batches.get(ref.id)!;
-      if (batch.status === 'accepting') prepareOnce(ref);
+      if (batch.status === 'accepting') await prepareOnce(ref);
       else if (batch.status !== 'prepared') return batch;
       else {
         const result = integrateOnce(ref);

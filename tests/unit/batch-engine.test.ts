@@ -76,6 +76,37 @@ test('Save text makes a candidate without touching main; Verify commits it once'
     .toEqual(['queued', 'claimed', 'candidate', 'accepting', 'prepared', 'integrated']);
 });
 
+test('asynchronous checks do not integrate before they finish and rerun if main moves', async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  let calls = 0;
+  engine = batchEngine({ root, store: () => store, worktrees: join(dir, 'worktrees'), checks: async () => {
+    calls++;
+    if (calls === 1) { started(); await waiting; }
+    return null;
+  } });
+  const batch = await engine.saveText(edit);
+  const result = engine.verify(batch, batch.candidate!);
+  await checking;
+  expect(store.batches.get(batch.id)?.status).toBe('accepting');
+  expect(read(quest)).toContain('Field notes');
+  commit(atlas, "export const title = 'Atlas 2';\n");
+  release();
+  expect((await result).status).toBe('integrated');
+  expect(calls).toBe(2);
+});
+
+test('a check error records a failure and does not integrate', async () => {
+  engine = batchEngine({ root, store: () => store, worktrees: join(dir, 'worktrees'), checks: async () => {
+    throw new Error('test runner unavailable');
+  } });
+  const batch = await engine.saveText(edit);
+  expect(await engine.verify(batch, batch.candidate!)).toMatchObject({ status: 'failed', reason: expect.stringContaining('test runner unavailable') });
+  expect(read(quest)).toContain('Field notes');
+});
+
 test('an unrelated commit and an unrelated uncommitted edit do not block Verify', async () => {
   const batch = await engine.saveText(edit);
   commit(atlas, "export const title = 'Atlas 2';\n");

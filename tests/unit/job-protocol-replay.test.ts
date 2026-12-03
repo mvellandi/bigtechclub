@@ -28,7 +28,7 @@ const scope = (name: string): Scope => ({
 });
 const input = { app: 'Club Web', variants: ['field-quest'], before: 'a', after: 'b', handling: 'own' } as const;
 
-function replay(trace: readonly Step[]) {
+async function replay(trace: readonly Step[]) {
   const dir = mkdtempSync(join(tmpdir(), 'job-protocol-replay-'));
   const root = join(dir, 'repo');
   const run = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -70,7 +70,7 @@ function replay(trace: readonly Step[]) {
   }
 
   try {
-    trace.forEach((step, index) => {
+    for (const [index, step] of trace.entries()) {
       const { w, j, file, choice } = step.picks as { w: string; j: string; file: string; choice: boolean };
       switch (step.action) {
         case 'init': break;
@@ -107,7 +107,7 @@ function replay(trace: readonly Step[]) {
         case 'resubmit': store.batches.resubmit(batch(j), git.head(root)); break;
         case 'prepare':
           pass = choice;
-          engine.steps.prepareOnce(batch(j));
+          await engine.steps.prepareOnce(batch(j));
           break;
         case 'integrate': expect(engine.steps.integrateOnce(batch(j)).step, `step ${index}`).toBe('written'); break;
         case 'reprepare': expect(engine.steps.integrateOnce(batch(j)).step, `step ${index}`).toBe('moved'); break;
@@ -115,13 +115,13 @@ function replay(trace: readonly Step[]) {
         default: throw new Error(`Unknown model action ${step.action}.`);
       }
       check(step, index);
-    });
+    }
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-test.each(traces.map((trace, index) => [index, trace] as const))('model trace %i replays on the queue and git', (_index, trace) => {
-  replay(trace);
+test.each(traces.map((trace, index) => [index, trace] as const))('model trace %i replays on the queue and git', async (_index, trace) => {
+  await replay(trace);
 });
