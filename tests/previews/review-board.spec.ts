@@ -1018,6 +1018,27 @@ test('All variants shows some variants after a click in one other preview, and a
   await expect.poll(() => color('color')).toBe('rgb(58, 56, 66)');
 });
 
+test('Field list shows a partial variant selection with an orange outline', async ({ page }) => {
+  await page.goto('/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=fields');
+  const intro = (variant: string) => frame(page, variant).locator('.page-heading p.intro').first();
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await intro('Field Quest').click({ force: true });
+  await waitForSettled(page);
+  const all = page.getByRole('region', { name: 'Inspector' }).getByRole('button', { name: /^(All variants|Some variants selected\. Select all variants\.)$/ });
+  const inactiveColor = await all.evaluate(node => getComputedStyle(node).color);
+  await intro('Pocket Atlas').click({ force: true });
+  await waitForSettled(page);
+  await expect(all).toHaveAttribute('aria-pressed', 'mixed');
+  await expect(all).toHaveCSS('border-top-color', 'rgb(228, 87, 46)');
+  await expect(all).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(all).toHaveCSS('color', inactiveColor);
+  await all.hover();
+  await expect(all).toHaveCSS('color', inactiveColor);
+  await all.click();
+  await waitForSettled(page);
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('All variants is disabled when no other focused preview has a matching element', async ({ page }) => {
   await page.goto('/review/?variants=reading-room,field-quest,pocket-atlas&width=390&path=/book&inspector=layered&layer=1');
   const room = frame(page, 'Reading Room');
@@ -1030,8 +1051,8 @@ test('All variants is disabled when no other focused preview has a matching elem
     await expect(page.locator('figcaption').filter({ hasText: 'Field Quest' })).toContainText('no matching element');
     await expect(page.locator('figcaption').filter({ hasText: 'Pocket Atlas' })).toContainText('no matching element');
     await expect(all).toBeDisabled();
-    await expect(all).toHaveAccessibleDescription('No matching element in another focused variant.');
-    await expect(all.locator('..')).toHaveAttribute('title', 'No matching element in another focused variant.');
+    await expect(all).toHaveAccessibleDescription('No other variants found.');
+    await expect(all.locator('..')).toHaveAttribute('title', 'No other variants found.');
   }
   await page.getByRole('button', { name: 'Select element' }).click();
   await room.locator('.rr-book-intro > p').click({ force: true });

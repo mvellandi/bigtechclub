@@ -31,7 +31,7 @@ export function variantChoice(c: Ctx) {
       {
         value: 'all', label: selection === 'some' ? 'Some variants selected. Select all variants.' : 'All variants', icon: Layers, selection,
         disabled: !hasOtherMatch,
-        ...(!hasOtherMatch && { disabledReason: 'No matching element in another focused variant.' }),
+        ...(!hasOtherMatch && { disabledReason: 'No other variants found.' }),
       },
     ],
     choose: value => Message.VariantsChosen({ all: value === 'all' }),

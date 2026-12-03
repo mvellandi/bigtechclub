@@ -119,5 +119,7 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 
 /* All variants (variant-choice.ts): `some` keeps the pressed look and turns the icon light blue on hover; `all` is blue. */
 .panel .choices button[data-selection="some"][aria-pressed="mixed"]:hover:not(:disabled) { color: var(--select-light); }
+.panel .inspector .choices button[data-selection="some"][aria-pressed="mixed"],
+.panel .inspector .choices button[data-selection="some"][aria-pressed="mixed"]:hover:not(:disabled) { background: transparent; border-color: var(--accent); color: var(--ink); }
 .panel .choices button[data-selection="all"][aria-pressed="true"] { background: var(--select); border-color: var(--select); color: var(--select-ink); box-shadow: none; }
 .panel .choices button[data-selection="all"][aria-pressed="true"]:hover:not(:disabled) { background: var(--select-hover); border-color: var(--select-hover); color: var(--select-ink-hover); }
