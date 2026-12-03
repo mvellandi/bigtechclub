@@ -64,10 +64,14 @@ export function iconChoices(c: ControlCtx, options: {
     props: { value: value && choices.some(choice => choice.value === value) ? [value] : [], items: choices.map(choice => ({ value: choice.value })), disabled },
     onEmit: ({ value: next }) => next[0] !== undefined ? choose(next[0]) : reselect && value ? choose(value) : undefined,
     view: group => group.root(h.div.class('choices').attr('aria-label', label)).children(
-      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.label, tooltip => group.item({
-        element: tooltip.trigger(h.button.attrs({ 'aria-label': choice.label, 'data-selection': choice.selection })),
-        value: choice.value,
-      }).children(icon(h, choice.icon, { size: 16 })))),
+      choices.map(choice => tip(c, `${id}:${choice.value}`, choice.label, tooltip => {
+        const item = group.item({
+          element: tooltip.trigger(h.button.attrs({ 'aria-label': choice.label, 'data-selection': choice.selection })),
+          value: choice.value,
+        });
+        return (choice.selection === 'some' ? item.attr('aria-pressed', 'mixed') : item)
+          .children(icon(h, choice.icon, { size: 16 }));
+      })),
     ),
   });
 }

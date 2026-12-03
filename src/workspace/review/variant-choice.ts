@@ -7,12 +7,17 @@ import { focusFor, type Board } from './board-state';
 import { Message } from './board-message';
 import { iconChoices, type Ctx } from './controls/controls';
 
+export function selectionFor(selected: readonly (string | undefined)[], matching: readonly string[]): 'this' | 'some' | 'all' {
+  if (selected.length <= 1) return 'this';
+  return matching.every(id => selected.includes(id)) ? 'all' : 'some';
+}
+
 export function variantSelection(model: Board): 'this' | 'some' | 'all' {
   if (model.linkAll) return 'all';
   if (!model.linked.length) return 'this';
   const selected = [model.selected?.variant, ...model.linked.map(target => target.variant)];
   const matching = focusFor(model).filter(id => !model.unlinkable.includes(id));
-  return matching.every(id => selected.includes(id)) ? 'all' : 'some';
+  return selectionFor(selected, matching);
 }
 
 export function variantChoice(c: Ctx) {

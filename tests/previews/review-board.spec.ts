@@ -994,7 +994,7 @@ test('All variants shows some variants after a click in one other preview, and a
   await expect(page.locator('figcaption').filter({ hasText: 'Pocket Atlas' })).toContainText('selected');
   await expect(all).toHaveAttribute('data-selection', 'some');
   await expect(all).toHaveAccessibleName('Some variants selected. Select all variants.');
-  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(all).toHaveAttribute('aria-pressed', 'mixed');
   const color = (property: string) => all.evaluate((node, name) => getComputedStyle(node).getPropertyValue(name), property);
   await all.hover();
   await expect(inspector.locator('.tip-popup').filter({ hasText: 'Some variants selected. Select all variants.' })).toBeVisible();
@@ -1006,9 +1006,37 @@ test('All variants shows some variants after a click in one other preview, and a
   await expect(page.locator('figcaption').filter({ hasText: 'Reading Room' })).toContainText('selected');
   await expect(all).toHaveAttribute('data-selection', 'all');
   await expect(all).toHaveAccessibleName('All variants');
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.move(0, 0);
   await expect.poll(() => color('background-color')).toBe('rgb(143, 182, 245)');
   await expect.poll(() => color('color')).toBe('rgb(58, 56, 66)');
+});
+
+test('variant selection follows a Quint-generated action trace', async ({ page }) => {
+  const trace: Array<{ action: string; scope: 'this' | 'some' | 'all'; selected: string[] }> = JSON.parse(
+    await readFile('specs/traces/variant-selection.json', 'utf8'),
+  );
+  await page.goto('/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=layered&layer=1');
+  const intro = (variant: string) => frame(page, variant).locator('.page-heading p.intro').first();
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const all = inspector.getByRole('button', { name: /^(All variants|Some variants selected\. Select all variants\.)$/ });
+  await page.getByRole('button', { name: 'Select element' }).click();
+  for (const step of trace) {
+    if (step.action === 'init') await intro('Field Quest').click({ force: true });
+    else if (step.action === 'toggleSecond') await intro('Pocket Atlas').click({ force: true });
+    else if (step.action === 'toggleThird') await frame(page, 'Reading Room').locator('.rr-book-intro > p').first().click({ force: true });
+    else if (step.action === 'selectAll') await all.click();
+    else if (step.action === 'selectOne') await inspector.getByRole('button', { name: 'This variant' }).click();
+    else throw new Error(`Unknown model action: ${step.action}`);
+    await waitForSettled(page);
+    await expect(all).toHaveAttribute('data-selection', step.scope);
+    await expect(all).toHaveAttribute('aria-pressed', { this: 'false', some: 'mixed', all: 'true' }[step.scope]!);
+    for (const [id, variant] of [['second', 'Pocket Atlas'], ['third', 'Reading Room']]) {
+      const caption = page.locator('figcaption').filter({ hasText: variant });
+      if (step.selected.includes(id)) await expect(caption).toContainText('selected');
+      else await expect(caption).not.toContainText('selected');
+    }
+  }
 });
 
 test('Cmd/Ctrl+Shift+C toggles Select element, and Escape ends it, on the board and inside a preview', async ({ page }) => {

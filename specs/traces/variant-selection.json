@@ -1,0 +1,90 @@
+[
+  {
+    "action": "init",
+    "scope": "this",
+    "selected": [
+      "primary"
+    ]
+  },
+  {
+    "action": "toggleThird",
+    "scope": "some",
+    "selected": [
+      "primary",
+      "third"
+    ]
+  },
+  {
+    "action": "selectAll",
+    "scope": "all",
+    "selected": [
+      "primary",
+      "second",
+      "third"
+    ]
+  },
+  {
+    "action": "selectOne",
+    "scope": "this",
+    "selected": [
+      "primary"
+    ]
+  },
+  {
+    "action": "toggleSecond",
+    "scope": "some",
+    "selected": [
+      "primary",
+      "second"
+    ]
+  },
+  {
+    "action": "selectAll",
+    "scope": "all",
+    "selected": [
+      "primary",
+      "second",
+      "third"
+    ]
+  },
+  {
+    "action": "selectAll",
+    "scope": "all",
+    "selected": [
+      "primary",
+      "second",
+      "third"
+    ]
+  },
+  {
+    "action": "selectAll",
+    "scope": "all",
+    "selected": [
+      "primary",
+      "second",
+      "third"
+    ]
+  },
+  {
+    "action": "toggleSecond",
+    "scope": "some",
+    "selected": [
+      "primary",
+      "third"
+    ]
+  },
+  {
+    "action": "selectOne",
+    "scope": "this",
+    "selected": [
+      "primary"
+    ]
+  },
+  {
+    "action": "selectOne",
+    "scope": "this",
+    "selected": [
+      "primary"
+    ]
+  }
+]

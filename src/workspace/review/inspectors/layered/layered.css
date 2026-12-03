@@ -23,7 +23,7 @@
   display: grid; place-items: center; width: 1.75rem; height: 1.6rem; padding: 0; border: 0; border-radius: .3rem;
   background: none; color: var(--i-muted); cursor: pointer;
 }
-.layered-inspector .choices button[aria-pressed="true"] { background: var(--i-card); color: var(--i-ink); box-shadow: 0 1px 2px #2a224033; }
+.layered-inspector .choices button:is([aria-pressed="true"], [aria-pressed="mixed"]) { background: var(--i-card); color: var(--i-ink); box-shadow: 0 1px 2px #2a224033; }
 .layered-inspector .icon-button[aria-pressed="true"] { background: var(--i-field); color: var(--i-ink); }
 .layered-inspector .icon-button:hover:not(:disabled), .layered-inspector .choices button:hover:not(:disabled) { color: var(--i-ink); }
 .layered-inspector .choices[data-disabled], .layered-inspector button:disabled { opacity: .4; cursor: default; }
