@@ -9,7 +9,7 @@ import { QueueError, queueChangedEvent, reviewCommitMeta } from './protocol.ts';
 import { loopbackHosts, queueService } from './service.ts';
 import { openQueue } from './store.ts';
 import { batchEngine } from './batch-engine.ts';
-import { planText } from './text-source.ts';
+import { textWrites } from './text-source.ts';
 
 function previewUrl(raw: string) {
   const url = new URL(raw, 'http://localhost');
@@ -109,7 +109,7 @@ export function reviewQueuePlugin(root: string): Plugin {
         batches: memory ? {
           ...engine,
           saveText: async edit => {
-            planText(root, edit);
+            textWrites(root, edit);
             throw new QueueError('The test queue does not make batches.', 409);
           },
         } : engine,

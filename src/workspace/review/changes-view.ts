@@ -5,9 +5,9 @@ import { icon } from '../../ui/icon';
 import { tip } from './controls/controls';
 import { appFor, type Board } from './board-state';
 import { Message } from './board-message';
-import { interactionLabel, mediaLabel, type Change } from './change-set';
+import { interactionLabel, mediaLabel, textGroups, type Change } from './change-set';
 import { closedBatchStatuses, closedStatuses, unsubmitted } from './queue/board-command';
-import type { BatchRecord, RequestRecord } from './queue/protocol';
+import type { BatchRecord, RequestRecord, TextOption } from './queue/protocol';
 
 function instanceScopeText(change: Change) {
   return (change.scope.instances === 'all' && change.element.reviewKey ? ` · every ${change.element.reviewId}` : '')
@@ -37,7 +37,7 @@ function requestView(h: Html.H<Message>, model: Board, request: RequestRecord, p
       h.a.attrs({ href: change.url, target: '_blank', rel: 'noreferrer' }).children(change.element.label),
       instanceScopeText(change),
       change.style && [' · ', h.code(change.style.property), ' ', change.style.before, ' → ', h.strong(change.style.after)],
-      change.text && [' · text ', change.text.before, ' → ', h.strong(change.text.after), change.text.variants === 'all' ? ' (all variants)' : ''],
+      change.text && [' · text ', change.text.before, ' → ', h.strong(change.text.after)],
       ' · ', change.viewport.width + ' px', change.scope.media && ' · ' + mediaLabel(change.scope.media),
       change.note && ' · ' + change.note,
     ))),
@@ -71,6 +71,72 @@ function requestView(h: Html.H<Message>, model: Board, request: RequestRecord, p
   );
 }
 
+const variantNames = (model: Board, ids: readonly string[]) =>
+  new Intl.ListFormat('en').format(ids.map(id => appFor(model.app).groups.find(group => group.id === id)?.name ?? id));
+
+const handlingLabels: Record<TextOption['handling'], string> = {
+  own: 'variant files', shared: 'shared file', override: 'variant copy overrides', request: 'agent request',
+};
+
+/** What the default handling of a text group does, in one line. */
+function planLine(model: Board, option: TextOption, selected: readonly string[]) {
+  const others = option.variants.filter(id => !selected.includes(id));
+  switch (option.handling) {
+    case 'own': return `Saves to ${option.files.join(', ')}.`;
+    case 'shared': return `Saves to ${option.files.join(', ')}. Changes ${variantNames(model, option.variants)}.`
+      + (others.length ? ` Also changes ${variantNames(model, others)}.` : '');
+    case 'override': return `Saves overrides to ${option.files.join(', ')}. Only ${variantNames(model, option.variants)} change.`;
+    case 'request': return `Needs an agent: ${option.reason ?? 'no exact edit fits.'}`;
+  }
+}
+
+/** The label of a button that switches a text group to another handling. */
+function alternativeLabel(model: Board, option: TextOption, selected: readonly string[]) {
+  const others = option.variants.filter(id => !selected.includes(id));
+  switch (option.handling) {
+    case 'shared': return others.length ? `Edit the shared file instead (also changes ${variantNames(model, others)})` : 'Edit the shared file instead';
+    case 'override': return 'Change only the selected variants';
+    case 'own': return 'Edit the variant files';
+    case 'request': return 'Ask an agent instead';
+  }
+}
+
+/** Text drafts grouped by text and new value. The queue tells where the text is; the default handling comes first. */
+function textView(h: Html.H<Message>, model: Board, entries: readonly Change[]) {
+  const groups = textGroups(entries, model.app);
+  if (!groups.length) return null;
+  return h.section.class('text-changes').attr('aria-label', 'Text changes').children(
+    h.h3('Text'),
+    groups.map(group => {
+      const plan = model.textPlans[group.plan];
+      const options = plan?.options ?? [];
+      const chosen = options.find(option => option.handling === plan?.choice) ?? options[0];
+      const ids = group.entries.map(change => change.id);
+      return h.div.key(group.plan + group.after).class('text-group').attrs({ role: 'group', 'aria-label': `Text ${group.before}` }).children(
+        h.p(`${group.before} → `, h.strong(group.after)),
+        h.p.class('where').children(variantNames(model, group.variants), ' · ', h.code(group.entries[0].path)),
+        h.p.class('plan').children(!plan || plan.options === null ? 'Finding the text in source…'
+          : plan.error ?? (chosen ? planLine(model, chosen, group.variants) : '')),
+        h.div.class('actions').children(
+          chosen && (chosen.handling === 'request'
+            ? Button(h, { props: { disabled: model.queueBusy || !model.queue }, onPress: Message.RequestText({ ids }) }).children('Request change')
+            : Button(h, {
+              props: { disabled: model.queueBusy || !group.after.trim() },
+              onPress: Message.SaveText({ edit: {
+                app: model.app, variants: group.variants as [string, ...string[]], before: group.before, after: group.after, handling: chosen.handling,
+              } }),
+            }).children('Save text')),
+          options.filter(option => option !== chosen).map(option => h.button.key(option.handling).class('link').attr('type', 'button')
+            .on('click', Message.TextHandlingChosen({ key: group.plan, handling: option.handling }))
+            .children(alternativeLabel(model, option, group.variants))),
+          h.button.class('remove').attrs({ type: 'button', 'aria-label': `Remove text change ${group.before}` })
+            .on('click', Message.RemoveMany({ ids })).children('✕'),
+        ),
+      );
+    }),
+  );
+}
+
 const batchLabels: Record<BatchRecord['status'], string> = {
   queued: 'queued', claimed: 'applying', candidate: 'ready to verify', blocked: 'blocked', accepting: 'committing',
   prepared: 'not committed', integrated: 'committed', stale: 'stale', failed: 'checks failed', rejected: 'rejected', withdrawn: 'withdrawn',
@@ -89,7 +155,7 @@ function batchView(h: Html.H<Message>, model: Board, batch: BatchRecord) {
   return h.details.key(batch.id + ':' + batch.revision).class('request').children(
     h.summary('Text · ', input.before, ' → ', h.strong(input.after), ' ', h.span.class('status').children('· ' + batchLabels[batch.status])),
     h.ul(
-      h.li(`${input.variants === 'all' ? 'All variants' : input.variant} · scope ${batch.scope}`),
+      h.li(`${variantNames(model, input.variants)} · ${handlingLabels[input.handling]}`),
       batch.files.length > 0 && h.li(batch.files.join(', ')),
       batch.commit && batch.status === 'integrated' && h.li('Commit ', h.code(batch.commit.slice(0, 7))),
     ),
@@ -145,18 +211,21 @@ function requestsView(h: Html.H<Message>, model: Board) {
 }
 
 export function changesView(h: Html.H<Message>, model: Board) {
-  const entries = unsubmitted(model.changes, model.queue).filter(change => change.app === model.app);
+  const drafts = unsubmitted(model.changes, model.queue).filter(change => change.app === model.app);
+  // Text drafts are saved from the Text list. The change sets per variant hold style and note changes.
+  const entries = drafts.filter(change => !change.text);
   const groups = appFor(model.app).groups.filter(group => entries.some(change => change.variant === group.id));
   return [h.section.class('changes').attr('aria-labelledby', 'changes-title').children(
     h.h2.id('changes-title').children('Changes'),
-    entries.some(change => change.style || change.text) && h.label.class('toggle').children(
+    drafts.some(change => change.style || change.text) && h.label.class('toggle').children(
       h.input.attr('type', 'checkbox').checked(model.showChanges).on('change', ({ checked }) => Message.ShowChanges({ show: checked })),
       'Show changes in previews',
     ),
     groups.length > 1 && h.div.class('actions').children(Button(h, {
       props: { disabled: model.queueBusy || !model.queue }, onPress: Message.SubmitChanges({ variant: null }),
     }).children(`Submit all (${groups.length} variants)`)),
-    groups.length === 0 && h.p.class('hint').children('Edits and notes are saved here per variant, across pages. They stay in this browser until you remove them.'),
+    textView(h, model, drafts),
+    groups.length === 0 && drafts.length === 0 && h.p.class('hint').children('Edits and notes are saved here per variant, across pages. They stay in this browser until you remove them.'),
     groups.map(group => {
       const changes = entries.filter(change => change.variant === group.id);
       const action = (id: string, label: string, glyph: IconNode, message: Message, disabled = false) =>
@@ -175,7 +244,7 @@ export function changesView(h: Html.H<Message>, model: Board) {
             h.span.class('what').children(change.style
               ? [h.code(change.style.property), ` ${change.style.before} → `, h.strong(change.style.after)]
               : change.text
-                ? ['Text: ', `${change.text.before} → `, h.strong(change.text.after), change.text.variants === 'all' ? ' (all variants)' : '']
+                ? ['Text: ', `${change.text.before} → `, h.strong(change.text.after)]
                 : `Note: ${change.note}`),
             h.button.class('remove').attrs({ type: 'button', 'aria-label': `Remove change to ${change.element.label}` })
               .on('click', Message.Remove({ id: change.id })).children('✕'),

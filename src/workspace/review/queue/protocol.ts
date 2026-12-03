@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { Change, TextVariants, Theme, mediaOptions } from '../change-set.ts';
+import { Change, Theme, mediaOptions } from '../change-set.ts';
 import { editableProperties } from '../properties.ts';
 
 export const queuePath = '/__review_queue';
@@ -48,8 +48,18 @@ export const RequestRecord = Schema.Struct({
   expiresAt: Schema.NullOr(Schema.Finite),
 });
 export type RequestRecord = typeof RequestRecord.Type;
-/** A text edit from the board's Text field (see text-source.ts). */
-export const TextEdit = Schema.Struct({ app: NonEmpty, variant: NonEmpty, variants: TextVariants, before: NonEmpty, after: NonEmpty });
+/** How a Save changes a text (text-source.ts). `request` means no exact edit fits: an agent must do it. */
+export const TextHandling = Schema.Literals(['own', 'shared', 'override', 'request']);
+/** One way to save a text: the files it writes and every variant whose text it changes. */
+export const TextOption = Schema.Struct({
+  handling: TextHandling, files: Schema.Array(Schema.String), variants: Schema.Array(NonEmpty), reason: Schema.NullOr(Schema.String),
+});
+export type TextOption = typeof TextOption.Type;
+/** A text edit from the board's Changes section: one text in the selected variants, saved one way. */
+export const TextEdit = Schema.Struct({
+  app: NonEmpty, variants: Schema.NonEmptyArray(NonEmpty), before: NonEmpty, after: NonEmpty,
+  handling: Schema.Literals(['own', 'shared', 'override']),
+});
 export type TextEdit = typeof TextEdit.Type;
 /** Batch statuses. specs/README.md defines them for the job protocol and its traces. */
 export const BatchStatus = Schema.Literals([
@@ -121,6 +131,8 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('withdraw'), ref: Reference }),
   /** Sends the waiting queued requests to the agent as one batch. */
   Schema.Struct({ type: Schema.Literal('dispatch') }),
+  /** Where a text is and the ways a Save can change it in the selected variants. Reads the checkout only. */
+  Schema.Struct({ type: Schema.Literal('planText'), app: NonEmpty, variants: Schema.NonEmptyArray(NonEmpty), before: NonEmpty }),
   /** Makes a text batch: the queue applies the edit in its own worktree (see text-source.ts). Verify commits it. */
   Schema.Struct({ type: Schema.Literal('saveText'), ...TextEdit.fields }),
   /** Verify: commits the named candidate onto the current main. Repeating it after a crash returns the same commit. */

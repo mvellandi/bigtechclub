@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import * as git from './git-candidates.ts';
 import { QueueError, type BatchRecord, type TextEdit } from './protocol.ts';
 import type { openQueue } from './store.ts';
-import { appDirectory, scopeOf, type Scope } from './scopes.ts';
-import { planText, saveText } from './text-source.ts';
+import { scopeOf, type Scope } from './scopes.ts';
+import { planText, saveText, textWrites } from './text-source.ts';
 
 type Store = ReturnType<typeof openQueue>;
 type Ref = { id: string; revision: number };
@@ -19,7 +19,7 @@ function message(batch: BatchRecord, title: string) {
   return `${title}\n\nJob: ${batch.id} r${batch.revision}\nScope: ${batch.scope}\n`;
 }
 
-const textTitle = (edit: TextEdit) => `Review text (${edit.variants === 'all' ? 'all variants' : edit.variant}): "${edit.before}" → "${edit.after}"`;
+const textTitle = (edit: TextEdit) => `Review text (${edit.variants.join(', ')}, ${edit.handling}): "${edit.before}" → "${edit.after}"`;
 
 export function batchEngine(options: {
   root: string;
@@ -102,10 +102,11 @@ export function batchEngine(options: {
   }
 
   return {
+    /** Where a text is and the ways a Save can change it. Reads the checkout only. */
+    planText: (edit: Pick<TextEdit, 'app' | 'variants' | 'before'>) => planText(root, edit),
     /** Makes a text batch and its candidate. An edit that cannot apply is refused before a batch exists. */
     saveText: (edit: TextEdit) => serial(() => {
-      planText(root, edit);
-      const name = edit.variants === 'this' ? `variant/${appDirectory(edit.app)}/${edit.variant}` : 'shared';
+      const { scope: name } = textWrites(root, edit);
       return applyText(store().batches.create({ kind: 'text', scope: name, base: git.head(root), input: edit }));
     }),
     verify: (ref: Ref, candidate: string) => serial(() => {

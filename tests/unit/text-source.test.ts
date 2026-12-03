@@ -2,54 +2,85 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { saveText } from '../../src/workspace/review/queue/text-source.ts';
+import { planText, saveText, textWrites } from '../../src/workspace/review/queue/text-source.ts';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true })));
 
+const overrides = "import type { CopyOverrides } from '../../../pages/copy';\n\nexport const copy: CopyOverrides = {\n};\n";
+const variants = ['field-quest', 'pocket-atlas', 'reading-room'];
+
 function checkout(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), 'text-source-'));
   roots.push(root);
+  for (const variant of variants) files[`src/club-web/variants/${variant}/variant.ts`] ??= 'export {};\n';
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(root, path, '..'), { recursive: true });
     writeFileSync(join(root, path), content);
   }
   return root;
 }
+const read = (root: string, path: string) => readFileSync(join(root, path), 'utf8');
+const edit = (selected: string[], before: string, handling: 'own' | 'shared' | 'override', after = 'New') =>
+  ({ app: 'Club Web', variants: selected as [string, ...string[]], before, after, handling });
 
-test('Save replaces a unique literal in a shared file for all variants', () => {
-  const root = checkout({ 'src/pages/program.ts': "h.h2('Session archive')", 'src/workspace/note.ts': "'Session archive'" });
-  expect(saveText(root, { variant: 'field-quest', variants: 'all', before: 'Session archive', after: "Session's $& Archive" }))
-    .toBe('src/pages/program.ts');
-  expect(readFileSync(join(root, 'src/pages/program.ts'), 'utf8')).toBe("h.h2('Session\\'s $& Archive')");
-});
-
-test('Save refuses a shared file for one variant, a duplicate, and a missing literal', () => {
+test('text in each variant own file: one edit per variant, and the own file wins over a shared one', () => {
   const root = checkout({
-    'src/pages/program.ts': "h.h2('Session archive'); h.p(\"Live\")",
-    'src/data/fixtures/program.json': '{ "title": "Live" }',
     'src/club-web/variants/field-quest/home.ts': "h.h1('Field notes')",
+    'src/club-web/variants/pocket-atlas/home.ts': "h.h1('Field notes')",
+    'src/pages/home.ts': "h.h1('Field notes')",
   });
-  const save = (before: string, variants: 'this' | 'all') => () => saveText(root, { variant: 'field-quest', variants, before, after: 'New' });
-  expect(save('Session archive', 'this')).toThrow(/other variants share/);
-  expect(save('Live', 'all')).toThrow(/occurs 2 times/);
-  expect(save('Missing', 'all')).toThrow(/not a string literal/);
-  expect(save('Field notes', 'all')).toThrow(/belongs to one variant/);
-  expect(saveText(root, { variant: 'field-quest', variants: 'this', before: 'Field notes', after: 'Notes' })).toBe('src/club-web/variants/field-quest/home.ts');
+  expect(planText(root, edit(['field-quest', 'pocket-atlas'], 'Field notes', 'own'))).toEqual([{
+    handling: 'own', files: ['src/club-web/variants/field-quest/home.ts', 'src/club-web/variants/pocket-atlas/home.ts'],
+    variants: ['field-quest', 'pocket-atlas'], reason: null,
+  }]);
+  expect(textWrites(root, edit(['field-quest', 'pocket-atlas'], 'Field notes', 'own')).scope)
+    .toBe('variant/club-web/field-quest+variant/club-web/pocket-atlas');
+  saveText(root, edit(['field-quest', 'pocket-atlas'], 'Field notes', 'own', "Trail's $& notes"));
+  expect(read(root, 'src/club-web/variants/pocket-atlas/home.ts')).toBe("h.h1('Trail\\'s $& notes')");
+  expect(read(root, 'src/pages/home.ts')).toBe("h.h1('Field notes')");
 });
 
-test('Save for one variant adds a shared copy key to the variant copy.ts', () => {
-  const overrides = "import type { CopyOverrides } from '../../../pages/copy';\n\nexport const copy: CopyOverrides = {\n};\n";
+test('shared text in every variant that shows it: one edit to the shared file', () => {
+  const root = checkout({ 'src/data/fixtures/book.json': '{ "description": "Follow one assistant." }', 'src/workspace/note.ts': "'Follow one assistant.'" });
+  const plan = planText(root, edit(variants, 'Follow one assistant.', 'shared'));
+  expect(plan).toEqual([{ handling: 'shared', files: ['src/data/fixtures/book.json'], variants, reason: null }]);
+  expect(saveText(root, edit(variants, 'Follow one assistant.', 'shared', 'Follow "a" helper.'))).toEqual(['src/data/fixtures/book.json']);
+  expect(read(root, 'src/data/fixtures/book.json')).toBe('{ "description": "Follow \\"a\\" helper." }');
+});
+
+test('shared text without a copy key in some variants: Request change first, the shared edit names the others', () => {
+  const root = checkout({ 'src/data/fixtures/book.json': '{ "description": "Follow one assistant." }' });
+  const [first, second] = planText(root, edit(['field-quest', 'pocket-atlas'], 'Follow one assistant.', 'shared'));
+  expect(first).toMatchObject({ handling: 'request', reason: expect.stringContaining('reading-room') });
+  expect(second).toEqual({ handling: 'shared', files: ['src/data/fixtures/book.json'], variants, reason: null });
+  expect(() => textWrites(root, edit(['field-quest'], 'Follow one assistant.', 'override'))).toThrow(/reading-room also show/);
+});
+
+test('shared copy text in some variants: overrides in their copy.ts; a variant that overrides the key is not affected', () => {
   const root = checkout({
     'src/pages/copy.ts': "export const defaultCopy = {\n  liveArchiveTitle: 'Session archive',\n};\n",
     'src/club-web/variants/field-quest/copy.ts': overrides,
+    'src/club-web/variants/pocket-atlas/copy.ts': "import type { CopyOverrides } from '../../../pages/copy';\n\nexport const copy: CopyOverrides = {\n  liveArchiveTitle: 'Archive',\n};\n",
   });
-  expect(saveText(root, { variant: 'field-quest', variants: 'this', before: 'Session archive', after: 'Session Archive' }))
-    .toBe('src/club-web/variants/field-quest/copy.ts');
-  expect(readFileSync(join(root, 'src/club-web/variants/field-quest/copy.ts'), 'utf8')).toContain("  liveArchiveTitle: 'Session Archive',\n};");
-  expect(readFileSync(join(root, 'src/pages/copy.ts'), 'utf8')).toContain("'Session archive'");
-  // The variant's own text is then a literal in its directory, so a later Save edits it there.
-  expect(saveText(root, { variant: 'field-quest', variants: 'this', before: 'Session Archive', after: 'Archive' }))
-    .toBe('src/club-web/variants/field-quest/copy.ts');
-  expect(() => saveText(root, { variant: 'pocket-atlas', variants: 'this', before: 'Session archive', after: 'X' })).toThrow(/has no copy.ts/);
+  const [first, second] = planText(root, edit(['field-quest'], 'Session archive', 'override'));
+  expect(first).toEqual({ handling: 'override', files: ['src/club-web/variants/field-quest/copy.ts'], variants: ['field-quest'], reason: null });
+  expect(second).toMatchObject({ handling: 'shared', variants: ['field-quest', 'reading-room'] });
+  // Reading Room has no copy.ts, so only an agent or the shared edit can change it alone.
+  expect(planText(root, edit(['reading-room'], 'Session archive', 'override'))[0])
+    .toMatchObject({ handling: 'request', reason: expect.stringContaining('has no copy.ts') });
+  expect(textWrites(root, edit(['field-quest'], 'Session archive', 'override')).scope).toBe('variant/club-web/field-quest');
+  saveText(root, edit(['field-quest'], 'Session archive', 'override', 'Session Archive'));
+  expect(read(root, 'src/club-web/variants/field-quest/copy.ts')).toContain("  liveArchiveTitle: 'Session Archive',\n};");
+  expect(read(root, 'src/pages/copy.ts')).toContain("'Session archive'");
+  // Field Quest now overrides the key, so Reading Room alone is every variant that shows the shared text.
+  expect(planText(root, edit(['reading-room'], 'Session archive', 'shared'))).toMatchObject([{ handling: 'shared', variants: ['reading-room'] }]);
+});
+
+test('a missing or repeated literal can only be requested', () => {
+  const root = checkout({ 'src/pages/program.ts': "h.p('Live'); h.p(\"Live\")" });
+  expect(planText(root, edit(['field-quest'], 'Live', 'shared'))).toEqual([
+    { handling: 'request', files: [], variants: ['field-quest'], reason: expect.stringContaining('occurs 2 times') },
+  ]);
+  expect(planText(root, edit(['field-quest'], 'Missing', 'shared'))[0].reason).toMatch(/not a string literal/);
 });

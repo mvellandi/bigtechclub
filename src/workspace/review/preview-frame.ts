@@ -18,6 +18,7 @@ const frameStyle = `
 #review-pick { position: fixed; inset: 0; z-index: 2147483647; cursor: crosshair; }
 #review-pick[data-mode="add"] { cursor: copy; }
 #review-pick[data-mode="remove"] { cursor: pointer; }
+#review-pick[data-mode="none"] { cursor: not-allowed; }
 [data-review-selected]:not([data-review-force-focus]) { outline: 3px solid #e4572e !important; outline-offset: 2px; }
 `;
 export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
@@ -63,11 +64,17 @@ export const FrameConfig = Schema.Struct({
   texts: Schema.Array(Schema.Struct({ selector: Schema.String, path: Schema.String, text: Schema.String })),
   picking: Schema.Boolean,
   /**
-   * The selector of the element that matches the selection in another variant. While it is set, a click anywhere
-   * in the preview adds that element to the selection, or removes it when `linked` is true.
+   * The element that matches the selection in another variant: the element at `selector` with the selection's own
+   * `text`, else the one element with that text, else the element at `selector`. While it is set, a click anywhere
+   * in the preview adds that element to the selection, or removes it when `linked` is true. A new `add` token adds
+   * it without a click (All variants).
    */
-  link: Schema.NullOr(Schema.Struct({ selector: Schema.String, linked: Schema.Boolean })),
+  link: Schema.NullOr(Schema.Struct({
+    selector: Schema.String, text: Schema.NullOr(Schema.String), linked: Schema.Boolean, add: Schema.NullOr(Schema.Int),
+  })),
   selected: Schema.NullOr(Schema.String),
+  /** The page of the selected element. It differs from `path` when the variant redirects, for example to its contents. */
+  selectedPath: Schema.NullOr(Schema.String),
   /** The elements to show in a forced state. In Focus, the selection outline gives way to the focus ring. */
   forced: Schema.NullOr(Schema.Struct({ selector: Schema.String, interaction: ForcedStateSchema })),
   request: Schema.NullOr(Request),
@@ -80,6 +87,10 @@ export const FrameEvent = UiSchema.TaggedEnum({
   ActionMissing: { requestToken: Schema.Int, label: Schema.String },
   /** A click in a preview that links to the selection. `selection` is the matching element, or null when there is none. */
   LinkClicked: { selection: Schema.NullOr(Selection) },
+  /** The matching element for an `add` token of the link, or null when there is none. */
+  Linked: { selection: Schema.NullOr(Selection), token: Schema.Int },
+  /** Whether the preview has an element that matches the selection. Sent when it changes while a link is set. */
+  LinkAvailable: { available: Schema.Boolean },
   /** Board keys pressed inside the preview: Cmd/Ctrl+Shift+C toggles picking. Escape ends picking or the selection. */
   PickingKey: { cancel: Schema.Boolean },
 });
@@ -108,6 +119,24 @@ function valuesOf(win: Window, element: Element, matches: readonly Element[]) {
   const others = matches.filter(node => node !== element).map(node => win.getComputedStyle(node));
   const mixed = editableProperties.filter(property => others.some(style => style.getPropertyValue(property) !== before[property]));
   return { before, mixed };
+}
+
+const ownSourceText = (element: Element) => {
+  const node = ownTextNode(element);
+  return node ? sourceText(node) : null;
+};
+
+/** The element that matches a selection in another variant (see FrameConfig `link`). */
+function matching(doc: Document, link: { selector: string; text: string | null }) {
+  let structural: Element | null = null;
+  try {
+    structural = doc.querySelector(link.selector);
+  } catch {
+    structural = null;
+  }
+  if (link.text === null || (structural && ownSourceText(structural) === link.text)) return structural;
+  const same = [...doc.body.querySelectorAll('*')].filter(element => ownSourceText(element) === link.text);
+  return same.length === 1 ? same[0] : structural;
 }
 
 function selectionOf(element: Element): typeof Selection.Type {
@@ -174,6 +203,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
   let apply = () => {};
   let detach = () => {};
   let finishedRequest: number | undefined;
+  let handledAdd: number | null = null;
 
   function attach() {
     const win = frame.contentWindow;
@@ -245,7 +275,26 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
 
     const showDrafts = () => showTexts(doc, config.texts.filter(draft => draft.path === pathOf(win)));
 
-    let previousSelection: string | null | undefined;
+    let available: boolean | undefined;
+    const checkLink = () => {
+      const link = config.link;
+      if (!link) {
+        available = undefined;
+        return;
+      }
+      const node = linkTarget();
+      if (link.add !== null && link.add !== handledAdd && !link.linked) {
+        handledAdd = link.add;
+        emit(FrameEvent.Linked({ selection: node ? selectionOf(node) : null, token: link.add }));
+      }
+      if (Boolean(node) !== available) {
+        available = Boolean(node);
+        emit(FrameEvent.LinkAvailable({ available }));
+      }
+      if (layer.isConnected && !config.picking) showLayer(link.linked ? 'remove' : available ? 'add' : 'none');
+    };
+
+    let previousSelection: string | undefined;
     let previousForced: string | undefined;
     apply = () => {
       ensureStateTwins(doc);
@@ -253,14 +302,15 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       showDrafts();
       showLayer(config.path === null ? null : config.picking ? 'pick' : config.link ? (config.link.linked ? 'remove' : 'add') : null);
       if (!config.picking && !config.link) clearMarks(doc, 'data-review-hover');
-      if (previousSelection !== config.selected) {
-        previousSelection = config.selected;
+      const selection = JSON.stringify([config.selected, config.selectedPath, pathOf(win)]);
+      if (previousSelection !== selection) {
+        previousSelection = selection;
         clearMarks(doc, 'data-review-selected');
-        if (config.selected && pathOf(win) === config.path) {
+        if (config.selected && pathOf(win) === config.selectedPath) {
           doc.querySelectorAll(config.selected).forEach(node => node.setAttribute('data-review-selected', ''));
         }
       }
-      const forced = config.forced && pathOf(win) === config.path ? config.forced : null;
+      const forced = config.forced && pathOf(win) === config.selectedPath ? config.forced : null;
       if (previousForced !== JSON.stringify(forced)) {
         previousForced = JSON.stringify(forced);
         setState(doc.querySelectorAll(Object.values(forceAttribute).map(attribute => `[${attribute}]`).join(', ')), null);
@@ -274,6 +324,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
         }
       }
       requestSelection();
+      checkLink();
     };
 
     doc.addEventListener('keydown', event => {
@@ -300,7 +351,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       layer.style.pointerEvents = '';
       return node === doc.documentElement || node === doc.body ? null : node;
     };
-    const linkTarget = () => config.link ? doc.querySelector(config.link.selector) : null;
+    const linkTarget = () => config.link ? matching(doc, config.link) : null;
     layer.addEventListener('pointermove', event => {
       const node = config.picking ? under(event) : linkTarget();
       if (node?.hasAttribute('data-review-hover')) return;
@@ -317,7 +368,10 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       const node = under(event);
       if (node) emit(FrameEvent.Selected({ selection: selectionOf(node), requestToken: null }));
     }, { signal });
-    const layerTitles = { pick: '', add: 'Click to add this variant to the selection', remove: 'Click to remove this variant from the selection' };
+    const layerTitles = {
+      pick: '', add: 'Click to add this variant to the selection', remove: 'Click to remove this variant from the selection',
+      none: 'This variant has no matching element',
+    };
     const showLayer = (mode: keyof typeof layerTitles | null) => {
       if (!mode) return layer.remove();
       layer.dataset.mode = mode;
@@ -328,6 +382,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     const observer = new MutationObserver(() => {
       check();
       showDrafts();
+      checkLink();
     });
     observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
     // A Vite hot update replaces a style sheet and drops its twin rules.

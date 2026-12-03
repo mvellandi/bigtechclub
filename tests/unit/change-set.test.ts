@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { expect, test } from 'vitest';
-import { Change, changeKey, changesCss, textDrafts, upsertChange } from '../../src/workspace/review/change-set.ts';
+import { Change, changeKey, changesCss, textDrafts, textGroups, upsertChange } from '../../src/workspace/review/change-set.ts';
 
 const change = (interaction: Change['scope']['interaction'], after: string): Change => ({
   id: interaction, updatedAt: '2026-12-02T10:00:00Z', app: 'Club Web', variant: 'pocket-atlas', variantName: 'Pocket Atlas',
@@ -44,12 +44,14 @@ test('a change recorded before component states decodes without an action', () =
   expect(Schema.decodeUnknownSync(Change)(rest).action).toBeNull();
 });
 
-test('a variant shows its own text drafts after drafts for every variant', () => {
-  const text = (variant: string, variants: 'this' | 'all', after: string): Change => ({
-    ...change('base', 'red'), id: variant + variants, variant, style: null, text: { before: 'Session archive', after, variants },
+test('a preview shows only its variant text drafts; equal texts group across variants', () => {
+  const text = (variant: string, after: string): Change => ({
+    ...change('base', 'red'), id: variant + after, variant, style: null, text: { before: 'Session archive', after },
   });
-  const changes = [text('pocket-atlas', 'this', 'Atlas'), text('field-quest', 'all', 'Everyone'), text('field-quest', 'this', 'Quest')];
-  expect(textDrafts(changes, 'Club Web', 'pocket-atlas').map(draft => draft.text)).toEqual(['Everyone', 'Atlas']);
-  expect(textDrafts(changes, 'Club Web', 'field-quest').map(draft => draft.text)).toEqual(['Everyone', 'Quest']);
+  const changes = [text('pocket-atlas', 'Archive'), text('field-quest', 'Archive'), text('reading-room', 'Old')];
+  expect(textDrafts(changes, 'Club Web', 'pocket-atlas').map(draft => draft.text)).toEqual(['Archive']);
+  expect(textGroups(changes, 'Club Web').map(group => [group.after, group.variants])).toEqual([
+    ['Archive', ['field-quest', 'pocket-atlas']], ['Old', ['reading-room']],
+  ]);
   expect(changeKey(changes[0])).toContain('#text');
 });

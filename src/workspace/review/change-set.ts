@@ -69,11 +69,11 @@ export const State = Schema.Struct({
 
 export const Theme = Schema.Literals(['light', 'dark']);
 
-/** The variants that a text change applies to: the recorded variant only, or every variant that shows the element. */
-export const TextVariants = Schema.Literals(['this', 'all']);
-export type TextVariants = typeof TextVariants.Type;
-/** A change to the element's own text. It applies at every width and in every interaction state. */
-export const TextChange = Schema.Struct({ before: Schema.String, after: Schema.String, variants: TextVariants });
+/**
+ * A change to the element's own text in the change's variant. It applies at every width and in every interaction state.
+ * The board's Changes section decides how the text changes in source (queue/text-source.ts).
+ */
+export const TextChange = Schema.Struct({ before: Schema.String, after: Schema.String });
 
 export const Change = Schema.Struct({
   id: Schema.String,
@@ -131,13 +131,29 @@ export const textScope = (scope: Scope): Scope => ({ ...scope, media: '', intera
 export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style' | 'text'>) =>
   [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, changeKind(change)].join('|');
 
-/** The text drafts that a variant's preview shows. Drafts for every variant come first, so the variant's own drafts win. */
+/** The text drafts that a variant's preview shows. */
 export function textDrafts(changes: readonly Change[], app: string, variant: string) {
   return changes
-    .filter(change => change.text && change.app === app && (change.variant === variant || change.text.variants === 'all'))
-    .sort((a, b) => Number(a.variant === variant && a.text!.variants === 'this') - Number(b.variant === variant && b.text!.variants === 'this'))
+    .filter(change => change.text && change.app === app && change.variant === variant)
     .map(change => ({ selector: change.element.selector, path: change.path, text: change.text!.after }));
 }
+
+/** Text drafts with the same text and new value, across variants. The Changes section saves each group as one edit. */
+export function textGroups(changes: readonly Change[], app: string) {
+  const groups = new Map<string, Change[]>();
+  for (const change of changes) {
+    if (!change.text || change.app !== app) continue;
+    const key = JSON.stringify([change.text.before, change.text.after]);
+    groups.set(key, [...groups.get(key) ?? [], change]);
+  }
+  return [...groups.values()].map(entries => {
+    const variants = [...new Set(entries.map(change => change.variant))].sort();
+    return { before: entries[0].text!.before, after: entries[0].text!.after, variants, entries, plan: planKey(app, variants, entries[0].text!.before) };
+  });
+}
+
+/** The key of a text plan: the queue's answer depends on the app, the variants, and the text, not on the new value. */
+export const planKey = (app: string, variants: readonly string[], before: string) => JSON.stringify([app, [...variants].sort(), before]);
 
 /** Replaces the change with the same element, scope (including the interaction state), and property, or appends a new change. */
 export function upsertChange(changes: readonly Change[], change: Change) {
@@ -172,7 +188,7 @@ export function createChangeSet(changes: readonly Change[]) {
     instructions: [
       `Apply every change in this set to the source of the "${first.variantName}" variant (${first.variant}) of ${first.app}.`,
       'A change with "style" requests one CSS property value. "before" is the computed value during review. A change with "note" requests a change in words.',
-      'A change with "text" replaces the element\'s own text "text.before" with "text.after" at every width. "text.variants" is "this" (only this variant) or "all" (every variant that shows the element). Search for text.before as a string literal under src/ to find it. For one variant of a shared component, add an optional prop whose default is the current text, and pass the new text from the variant.',
+      'A change with "text" replaces the element\'s own text "text.before" with "text.after" at every width in this variant. Search for text.before as a string literal under src/ to find it. For one variant of a shared component, add an optional prop whose default is the current text, and pass the new text from the variant.',
       'Find each element with element.selector on the page at "url". element.source gives the Effect UI component name and instance path.',
       'element.state records the owning component instance when the reviewer selected the element: its encoded Model and props, and its message log entries in Wire format. Replay them with Story.fromLog(Component, element.state.entries, { path: element.state.path }) from effect/ui/testing to reach that state, and use it in a Story or Scene test for the change.',
       'While the same review session is open, the Effect UI DevTools MCP server can show that state: call show_entry with element.state.session and element.state.seq, then resume.',

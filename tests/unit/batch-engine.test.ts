@@ -13,7 +13,7 @@ import { openQueue } from '../../src/workspace/review/queue/store.ts';
 const quest = 'src/club-web/variants/field-quest/home.ts';
 const atlas = 'src/club-web/variants/pocket-atlas/home.ts';
 const shared = 'src/pages/program.ts';
-const edit = { app: 'Club Web', variant: 'field-quest', variants: 'this', before: 'Field notes', after: 'Trail notes' } as const;
+const edit = { app: 'Club Web', variants: ['field-quest'], before: 'Field notes', after: 'Trail notes', handling: 'own' } as const;
 
 let dir: string;
 let root: string;
@@ -159,4 +159,14 @@ test('an expired claim returns to the queue, and the old token cannot report', (
 test('an edit that cannot apply is refused before a batch exists', async () => {
   await expect(engine.saveText({ ...edit, before: 'Missing text' })).rejects.toThrow(/not a string literal/);
   expect(store.batches.list()).toEqual([]);
+});
+
+test('one Save text for two variants makes one batch with one scope over both variant files', async () => {
+  commit(atlas, "export const title = 'Field notes';\n");
+  const batch = await engine.saveText({ ...edit, variants: ['field-quest', 'pocket-atlas'] });
+  expect(batch).toMatchObject({ status: 'candidate', scope: 'variant/club-web/field-quest+variant/club-web/pocket-atlas' });
+  expect([...batch.files].sort()).toEqual([quest, atlas].sort());
+  expect((await engine.verify(batch, batch.candidate!)).status).toBe('integrated');
+  expect(read(quest)).toContain('Trail notes');
+  expect(read(atlas)).toContain('Trail notes');
 });

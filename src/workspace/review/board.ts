@@ -6,11 +6,11 @@ import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
   Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor, frameUrl,
-  initialGroupIds, keepFocused, locationFields, navigate, readBoard, routeFocus, select, targetsOf, toggleLinked, valuesFor,
+  addLinked, initialGroupIds, keepFocused, locationFields, navigate, readBoard, routeFocus, select, targetsOf, toggleLinked, valuesFor,
   type Selected,
 } from './board-state';
 import {
-  Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textScope, upsertChange, type TextVariants,
+  Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textGroups, textScope, upsertChange,
 } from './change-set';
 import { changesView } from './changes-view';
 import { iconChoices } from './controls/controls';
@@ -21,7 +21,7 @@ import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
 import { batchStatus, currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
-import { BatchRecord, Commit, queueChangedEvent } from './queue/protocol';
+import { BatchRecord, Commit, TextEdit, TextOption, queueChangedEvent } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -73,33 +73,60 @@ function submissionOf(model: Board, entries: readonly Change[]) {
   return { status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…', sets };
 }
 
-/** The unsubmitted changes to the selected elements, in any scope. */
+/** The unsubmitted style and note changes to the selected elements, in any scope. Text drafts are saved from Changes. */
 function elementDrafts(model: Board) {
   const targets = targetsOf(model);
-  return unsubmitted(model.changes, model.queue).filter(change => change.app === model.app && targets.some(({ variant, identity }) =>
+  return unsubmitted(model.changes, model.queue).filter(change => !change.text && change.app === model.app && targets.some(({ variant, identity }) =>
     change.variant === variant && change.element.anchor === identity.anchor && change.element.path === identity.path
     && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)));
 }
 
-/**
- * The text changes for the selected elements. "this" records one change per selected variant. "all" records one
- * change on the first selection, and a change with no effect, which removes the draft, on each linked variant.
- */
-function textChanges(model: Board, text: string, variants: TextVariants) {
+/** The text changes for the selected elements: one per selected variant. */
+function textChanges(model: Board, text: string) {
   return targetsOf(model).flatMap(target => target.ownText === null ? [] : [newChange(model, target, {
-    text: { before: target.ownText, after: variants === 'all' && target !== model.selected ? target.ownText : text, variants },
+    text: { before: target.ownText, after: text },
   })]);
 }
 
-const saveText = Command.make('SaveReviewText', { args: { change: Change } }, ({ change }) => {
-  const { before, after, variants } = change.text!;
-  return Effect.tryPromise(async () => Schema.decodeUnknownSync(BatchRecord)(
-    await sendQueueOperation(window.location.origin, { type: 'saveText', app: change.app, variant: change.variant, variants, before, after }),
+/** The selection's text draft for each newly linked variant, so that the Text field value applies to every selected variant. */
+function linkedText(before: Board, next: Board) {
+  const draft = next.selected && findChange(next, next.selected, next.scope, '#text');
+  if (!draft?.text) return [];
+  return next.linked.filter(target => !before.linked.some(entry => entry.variant === target.variant) && target.ownText !== null)
+    .map(target => newChange(next, target, { text: { before: target.ownText!, after: draft.text!.after } }));
+}
+
+const failure = (error: { cause?: unknown }) => error.cause instanceof Error ? error.cause.message : 'The local queue is unavailable.';
+
+const saveText = Command.make('SaveReviewText', { args: { edit: TextEdit } }, ({ edit }) =>
+  Effect.tryPromise(async () => Schema.decodeUnknownSync(BatchRecord)(
+    await sendQueueOperation(window.location.origin, { type: 'saveText', ...edit }),
   )).pipe(Effect.match({
     onSuccess: batch => Message.TextSaved({ status: batchStatus(batch) }),
-    onFailure: error => Message.Status({ status: error.cause instanceof Error ? error.cause.message : 'The local queue is unavailable.' }),
+    onFailure: error => Message.Status({ status: failure(error) }),
+  })));
+
+const planText = Command.make('PlanReviewText', {
+  args: { key: Schema.String, app: Schema.String, variants: Schema.NonEmptyArray(Schema.String), before: Schema.String },
+}, ({ key, app, variants, before }) =>
+  Effect.tryPromise(async () => Schema.decodeUnknownSync(Schema.Array(TextOption))(
+    await sendQueueOperation(window.location.origin, { type: 'planText', app, variants, before }),
+  )).pipe(Effect.match({
+    onSuccess: options => Message.TextPlanned({ key, options, error: null }),
+    onFailure: error => Message.TextPlanned({ key, options: [], error: failure(error) }),
+  })));
+
+/** Asks the queue for the plan of each text group that has none yet. Returns the model with those plans pending. */
+function withPlans(model: Board) {
+  const groups = textGroups(unsubmitted(model.changes, model.queue), model.app).filter(group => !(group.plan in model.textPlans));
+  if (!groups.length) return { model, commands: [] };
+  const textPlans = { ...model.textPlans };
+  for (const group of groups) textPlans[group.plan] = { options: null, error: null, choice: null };
+  const commands = groups.map(group => planText.make({
+    key: group.plan, app: model.app, variants: group.variants as [string, ...string[]], before: group.before,
   }));
-});
+  return { model: { ...model, textPlans }, commands };
+}
 
 const confirmRemove = Command.make('ConfirmRemoveReviewChanges', {
   args: { app: Schema.String, variant: Schema.String, name: Schema.String },
@@ -197,12 +224,13 @@ const ReviewBoard = Html.component({
     const initial: Board = {
       ...$.props.initial,
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null, linked: [],
-      scope: defaultScope, textVariants: 'this', changes: $.props.changes, showChanges: true, note: '', status: '',
+      scope: defaultScope, linkAll: false, linkToken: 0, unlinkable: [], textPlans: {}, changes: $.props.changes, showChanges: true, note: '', status: '',
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
       viewedCommit: $.props.openedCommit,
     };
-    return $.set(initial).run(updateLocation(initial),
-      QueueCommand.make({ action: { type: 'history' } }));
+    const planned = withPlans(initial);
+    return $.set(planned.model).run(updateLocation(initial),
+      QueueCommand.make({ action: { type: 'history' } }), ...planned.commands);
   },
   head: () => [Head.title('Review board · Big Tech Club')],
   subscriptions: ({ model }) => [
@@ -273,8 +301,21 @@ const ReviewBoard = Html.component({
           return model.request?.token === event.requestToken
             ? $.evolve({ request: null, status: 'The element of this change is not on the page. The source may have changed.' })
             : model;
-        case 'LinkClicked':
-          return toggleLinked(model, variant, event.selection);
+        case 'LinkClicked': {
+          const next = toggleLinked(model, variant, event.selection);
+          const changes = linkedText(model, next);
+          return changes.length ? $.set(next).run(recordChanges.make({ changes, request: false })) : next;
+        }
+        case 'Linked': {
+          if (!model.linkAll || event.token !== model.linkToken || !event.selection) return model;
+          const next = addLinked(model, variant, event.selection);
+          const changes = linkedText(model, next);
+          return changes.length ? $.set(next).run(recordChanges.make({ changes, request: false })) : next;
+        }
+        case 'LinkAvailable': {
+          const unlinkable = model.unlinkable.filter(id => id !== variant);
+          return $.evolve({ unlinkable: event.available ? unlinkable : [...unlinkable, variant] });
+        }
         case 'PickingKey':
           if (event.cancel && !model.picking) return clearSelection(model);
           return $.evolve({ picking: event.cancel ? false : !model.picking });
@@ -350,22 +391,34 @@ const ReviewBoard = Html.component({
         );
       }
       const status = change.style || change.text ? undefined : change.note ? 'Note saved.' : 'Note removed.';
-      return $.evolve({ changes }).run(persist.make(status ? { changes, status } : { changes }));
+      const planned = withPlans({ ...$.model, changes });
+      return $.set(planned.model).run(persist.make(status ? { changes, status } : { changes }), ...planned.commands);
     },
     TextEdited: ($, { text }) => $.model.selected?.ownText == null ? $.model
-      : $.run(recordChanges.make({ changes: textChanges($.model, text, $.model.textVariants), request: false })),
-    TextVariantsChanged: ($, { variants }) => {
-      const existing = $.model.selected && findChange($.model, $.model.selected, $.model.scope, '#text');
-      return existing?.text
-        ? $.evolve({ textVariants: variants }).run(recordChanges.make({ changes: textChanges($.model, existing.text.after, variants), request: false }))
-        : $.evolve({ textVariants: variants });
+      : $.run(recordChanges.make({ changes: textChanges($.model, text), request: false })),
+    VariantsChosen: ($, { all }) => all
+      ? $.evolve({ linkAll: true, linkToken: $.model.linkToken + 1 })
+      : $.evolve({ linkAll: false, linked: [] }),
+    TextPlanned: ($, { key, options, error }) => key in $.model.textPlans
+      ? $.evolve({ textPlans: { ...$.model.textPlans, [key]: { options, error, choice: null } } })
+      : $.model,
+    TextHandlingChosen: ($, { key, handling }) => {
+      const plan = $.model.textPlans[key];
+      return plan ? $.evolve({ textPlans: { ...$.model.textPlans, [key]: { ...plan, choice: handling } } }) : $.model;
     },
-    SaveText: ($) => {
-      const changes = targetsOf($.model).flatMap(target => findChange($.model, target, $.model.scope, '#text') ?? []);
-      if (!changes.length) return $.evolve({ status: 'Change the text first.' });
-      if (changes.some(change => !change.text?.after.trim())) return $.evolve({ status: 'The text cannot be empty.' });
-      const [first, ...rest] = changes.map(change => saveText.make({ change }));
-      return $.evolve({ status: 'Saving text…' }).run(first, ...rest);
+    SaveText: ($, { edit }) => $.model.queueBusy ? $.model
+      : $.evolve({ status: 'Saving text…' }).run(saveText.make({ edit })),
+    RequestText: ($, { ids }) => {
+      if ($.model.queueBusy || !$.model.queue) return $.model;
+      const entries = $.model.changes.filter(change => ids.includes(change.id));
+      const { status, sets } = submissionOf($.model, entries);
+      if (!sets.length) return $.evolve({ status });
+      return $.evolve({ queueBusy: true, status })
+        .run(QueueCommand.make({ action: { type: 'submit', baseCommit: $.model.queue.commit, sets } }));
+    },
+    RemoveMany: ($, { ids }) => {
+      const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => !ids.includes(change.id)) });
+      return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
     },
     // The draft stays until its batch closes. The queue sync below holds it in the batch.
     TextSaved: ($, { status }) => $.evolve({ status }).run(QueueCommand.make({ action: { type: 'sync' } })),
@@ -387,13 +440,13 @@ const ReviewBoard = Html.component({
       return $.set(next).run(updateLocation(next));
     },
     Remove: ($, { id }) => {
-      const changes = $.model.changes.filter(change => change.id !== id);
-      return $.evolve({ changes }).run(persist.make({ changes }));
+      const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => change.id !== id) });
+      return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
     },
     RemoveVariant: ($, { variant, name }) => $.run(confirmRemove.make({ app: $.model.app, variant, name })),
     RemovedVariant: ($, { app, variant }) => {
-      const changes = $.model.changes.filter(change => !(change.app === app && change.variant === variant));
-      return $.evolve({ changes }).run(persist.make({ changes }));
+      const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => !(change.app === app && change.variant === variant)) });
+      return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
     },
     Copy: ($, { entries }) => $.run(copy.make({ entries })),
     Download: ($, { entries }) => $.run(download.make({ entries })),
@@ -401,7 +454,7 @@ const ReviewBoard = Html.component({
       if ($.model.queueBusy || !$.model.queue) return $.model;
       const { queue } = $.model;
       const entries = unsubmitted($.model.changes, queue)
-        .filter(change => change.app === $.model.app && (variant === null || change.variant === variant));
+        .filter(change => !change.text && change.app === $.model.app && (variant === null || change.variant === variant));
       if (!entries.length) return $.model;
       const { status, sets } = submissionOf($.model, entries);
       if (!sets.length) return $.evolve({ status });
@@ -425,9 +478,12 @@ const ReviewBoard = Html.component({
     },
     QueueUpdated: ($, { queue, status, place }) => {
       // The dev server serves the checkout's current files, so reloaded previews show queue.commit.
-      const base = { queue, changes: retireClosed($.model.changes, queue), viewedCommit: queue.commit };
-      if (place === 'sync') return $.evolve(base);
-      return $.evolve({ ...base, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) });
+      // A new commit can move a text, so the text plans are asked again.
+      const textPlans = queue.commit === $.model.queue?.commit ? $.model.textPlans : {};
+      const base = { ...$.model, queue, changes: retireClosed($.model.changes, queue), viewedCommit: queue.commit, textPlans };
+      const next = place === 'sync' ? base : { ...base, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) };
+      const planned = withPlans(next);
+      return planned.commands.length ? $.set(planned.model).run(...planned.commands) : $.set(planned.model);
     },
     WithdrawRequest: ($, { ref }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
       .run(QueueCommand.make({ action: { type: 'withdraw', ref } })),
@@ -436,7 +492,8 @@ const ReviewBoard = Html.component({
       const ids = new Set(reopened.map(change => change.id));
       const keys = new Set(reopened.map(changeKey));
       const changes = [...$.model.changes.filter(change => !ids.has(change.id) && !keys.has(changeKey(change))), ...reopened];
-      return $.evolve({ changes }).run(persist.make({ changes, status: 'The request is back in Changes. Edit it, then submit it again.' }));
+      const planned = withPlans({ ...$.model, changes });
+      return $.set(planned.model).run(persist.make({ changes, status: 'The request is back in Changes. Edit it, then submit it again.' }), ...planned.commands);
     },
     QueueFailed: ($, { status, place }) => place === 'sync' ? $.evolve({ queueStatus: status })
       : $.evolve({ queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) }),
@@ -500,7 +557,8 @@ const ReviewBoard = Html.component({
             const target = targets.find(entry => entry.variant === group.id);
             const targetSelector = target ? selectorFor(target.identity, model.scope.instances) : null;
             const linkable = focused && selected !== null && selected.variant !== group.id;
-            const tag = !focused ? ' · standby' : target ? ' · selected' : linkable ? ' · click to select here too' : '';
+            const tag = !focused ? ' · standby' : target ? ' · selected'
+              : linkable ? (model.unlinkable.includes(group.id) ? ' · no matching element' : ' · click to select here too') : '';
             return h.figure.key(group.id).class('frame').children(
               h.figcaption(
                 h.strong(group.name, tag && h.span.class('standby-tag').children(tag)),
@@ -517,8 +575,12 @@ const ReviewBoard = Html.component({
                       // Text drafts in an open batch stay visible until the batch closes.
                       texts: model.showChanges ? textDrafts(unsubmitted(model.changes, model.queue, true), app, group.id) : [],
                       picking: picking && focused,
-                      link: linkable ? { selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), linked: Boolean(target) } : null,
+                      link: linkable ? {
+                        selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), text: selected.ownText,
+                        linked: Boolean(target), add: model.linkAll ? model.linkToken : null,
+                      } : null,
                       selected: targetSelector,
+                      selectedPath: target?.path ?? null,
                       forced: targetSelector && model.scope.interaction !== 'base'
                         ? { selector: targetSelector, interaction: model.scope.interaction } : null,
                       request: request?.variant === group.id ? request : null,
@@ -531,6 +593,8 @@ const ReviewBoard = Html.component({
                     SelectionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'SelectionMissing' } }),
                     ActionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'ActionMissing' } }),
                     LinkClicked: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'LinkClicked' } }),
+                    Linked: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Linked' } }),
+                    LinkAvailable: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'LinkAvailable' } }),
                     PickingKey: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'PickingKey' } }),
                   },
                 }),

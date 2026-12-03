@@ -1,10 +1,10 @@
 import { Schema } from 'effect';
 import { experiences } from '../experiences.dev';
 import { StateAction, type PreviewGroup, type StateStep } from '../manifest';
-import { Change, Scope, TextVariants, changeKind, textScope } from './change-set';
+import { Change, Scope, changeKind, textScope } from './change-set';
 import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
-import { QueueView } from './queue/protocol';
+import { QueueView, TextOption } from './queue/protocol';
 import { InspectorId, readInspector } from './inspectors';
 
 export const Width = Schema.Literals([390, 768, 1280]);
@@ -62,8 +62,15 @@ export const Board = Schema.Struct({
   /** The matching elements in other variants that the selection also includes. Each edit applies to them too. */
   linked: Schema.Array(Target),
   scope: Scope,
-  /** The variants that a text edit applies to. */
-  textVariants: TextVariants,
+  /** True after All variants: each focused variant adds its matching element to the selection once per `linkToken`. */
+  linkAll: Schema.Boolean,
+  linkToken: Schema.Int,
+  /** Focused variants with no element that matches the selection. */
+  unlinkable: Schema.Array(Schema.String),
+  /** The queue's ways to save each text group (change-set.ts `planKey`). `options` is null while the queue answers. */
+  textPlans: Schema.Record(Schema.String, Schema.Struct({
+    options: Schema.NullOr(Schema.Array(TextOption)), error: Schema.NullOr(Schema.String), choice: Schema.NullOr(Schema.String),
+  })),
   changes: Schema.Array(Change),
   showChanges: Schema.Boolean,
   note: Schema.String,
@@ -112,7 +119,7 @@ export function focusFor(model: Board, groups = activeGroups(model)) {
 }
 
 export function clearSelection(model: Board): Board {
-  return { ...model, selected: null, linked: [], note: '', status: '', request: null };
+  return { ...model, selected: null, linked: [], linkAll: false, unlinkable: [], note: '', status: '', request: null };
 }
 
 export function navigate(model: Board, path: string, lead: string | null): Board {
@@ -167,9 +174,8 @@ export function select(model: Board, variant: string, selection: typeof Selectio
   // Keep the chosen state only when authored rules style it on this element.
   const nextScope = selection.states.some(state => state.interaction === chosen.interaction) ? chosen : { ...chosen, interaction: 'base' as const };
   return {
-    ...model, selected, linked: [], scope: nextScope, picking: false, status: '', request: null,
+    ...model, selected, linked: [], linkAll: false, unlinkable: [], scope: nextScope, picking: false, status: '', request: null,
     note: findChange(model, selected, nextScope, null)?.note ?? '',
-    textVariants: findChange(model, selected, nextScope, '#text')?.text?.variants ?? 'this',
   };
 }
 
@@ -178,9 +184,15 @@ export function toggleLinked(model: Board, variant: string, selection: typeof Se
   const name = appFor(model.app).groups.find(group => group.id === variant)?.name ?? variant;
   if (!model.selected || model.selected.variant === variant) return model;
   if (model.linked.some(target => target.variant === variant)) {
-    return { ...model, linked: model.linked.filter(target => target.variant !== variant), status: '' };
+    return { ...model, linked: model.linked.filter(target => target.variant !== variant), linkAll: false, status: '' };
   }
   if (!selection) return { ...model, status: `${name} has no matching element on this page.` };
+  return addLinked(model, variant, selection);
+}
+
+/** Adds the variant's matching element to the selection, once. */
+export function addLinked(model: Board, variant: string, selection: typeof Selection.Type): Board {
+  if (!model.selected || model.selected.variant === variant || model.linked.some(target => target.variant === variant)) return model;
   return { ...model, linked: [...model.linked, { ...selection, variant, action: actionFor(model.app, variant, selection.context) }], status: '' };
 }
 

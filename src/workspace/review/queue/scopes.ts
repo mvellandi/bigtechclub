@@ -11,7 +11,12 @@ export interface Scope {
 
 const variantCopy = /^src\/[^/]+\/variants\/[^/]+\/copy\.ts$/;
 
+/** A scope by name. Names joined with `+` are one scope: the union of the parts. */
 export function scopeOf(name: string): Scope {
+  if (name.includes('+')) {
+    const parts = name.split('+').map(scopeOf);
+    return { name, write: path => parts.some(part => part.write(path)), check: path => parts.some(part => part.check(path)) };
+  }
   const variant = /^variant\/([\w-]+)\/([\w-]+)$/.exec(name);
   if (variant) {
     const directory = `src/${variant[1]}/variants/${variant[2]}/`;

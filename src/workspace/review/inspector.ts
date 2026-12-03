@@ -7,6 +7,7 @@ import { Interaction, interactionLabel, mediaOptions } from './change-set';
 import { propertyGroups } from './properties';
 import { selectorFor } from './selection';
 import { textField } from './text-field';
+import { variantChoice } from './variant-choice';
 
 const EditMessage = UiSchema.TaggedEnum({ Input: { text: Schema.String }, Blur: {}, Reset: {} });
 const EditEvent = UiSchema.TaggedEnum({ Committed: { value: Schema.String } });
@@ -78,7 +79,7 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
     ),
     h.section.class('scope').attr('aria-labelledby', 'scope-title').children(
       h.h3.id('scope-title').children('Scope'),
-      h.p(h.span('Variant'), `${variantName} only`),
+      h.p(h.span('Variant'), variantName, variantChoice({ h, model, selected })),
       identity.reviewKey ? h.fieldset(
         h.legend('Elements'),
         h.label(

@@ -892,11 +892,12 @@ test('Request change saves the note and requests every change to the selected el
   queueCli(baseURL!, 'withdraw', { ref: { id: request.id, revision: request.revision } });
 });
 
-test('the Text field shows a text draft live in one or all variants, and Save explains why it cannot write', async ({ page }) => {
+test('the Text field drafts one change per selected variant, and Changes shows how the source changes', async ({ page }) => {
   await page.goto(board + '&path=/live&inspector=layered&layer=1');
   const atlas = frame(page, 'Pocket Atlas');
   const quest = frame(page, 'Field Quest');
   const inspector = page.getByRole('region', { name: 'Inspector' });
+  const changes = page.getByRole('region', { name: 'Changes', exact: true });
   // The first archive entry's details line is a template string, so it is never a string literal in source.
   const details = (variant: FrameLocator) => variant.locator('.archive-item p.fine').first();
   for (const variant of [atlas, quest]) await variant.getByRole('tab', { name: tabName('archive') }).click();
@@ -920,20 +921,62 @@ test('the Text field shows a text draft live in one or all variants, and Save ex
   await waitForSettled(page);
   await expect(details(atlas)).toHaveText(draft);
 
-  await inspector.getByRole('button', { name: 'Save text' }).click();
-  await waitForSettled(page);
-  await expect(page.getByRole('status').filter({ hasText: 'is not a string literal' })).toContainText('Use Request change');
+  // Changes asks the queue where the text is. A template string can only be requested.
+  const group = changes.getByRole('group', { name: `Text ${source.atlas}` });
+  await expect(group).toContainText('Needs an agent');
+  await expect(group).toContainText('not a string literal');
+  await expect(group.getByRole('button', { name: 'Request change' })).toBeVisible();
 
+  // All variants selects the matching element in the other preview, and it gets the same draft.
   await inspector.getByRole('button', { name: 'All variants' }).click();
   await waitForSettled(page);
+  await expect(page.locator('figcaption').filter({ hasText: 'Field Quest' })).toContainText('selected');
   await expect(details(quest)).toHaveText(draft);
-  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' }).locator('li')).toContainText('(all variants)');
+  await expect(changes.getByRole('group', { name: `Text ${source.atlas}` })).toContainText('Field Quest and Pocket Atlas');
 
   // Turning drafts off shows the source text.
   await page.getByLabel('Show changes in previews').uncheck();
   await waitForSettled(page);
   await expect(details(atlas)).toHaveText(source.atlas!);
   await expect(details(quest)).toHaveText(source.quest!);
+});
+
+test('All variants finds the same text in a variant with another structure, and a shared text saves as one edit', async ({ page }) => {
+  await page.goto('/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=layered&layer=1');
+  const quest = frame(page, 'Field Quest');
+  const room = frame(page, 'Reading Room');
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const changes = page.getByRole('region', { name: 'Changes', exact: true });
+  const intro = (await quest.locator('.page-heading p.intro').first().textContent())!;
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await quest.locator('.page-heading p.intro').first().click({ force: true });
+  await waitForSettled(page);
+  await expect(page.locator('figcaption').filter({ hasText: 'Reading Room' })).toContainText('click to select here too');
+
+  await inspector.getByRole('button', { name: 'All variants' }).click();
+  await waitForSettled(page);
+  for (const name of ['Pocket Atlas', 'Reading Room']) await expect(page.locator('figcaption').filter({ hasText: name })).toContainText('selected');
+  await expect(room.locator('[data-review-selected]')).toHaveText(intro);
+
+  await inspector.getByRole('textbox', { name: 'Text' }).fill(`${intro} Today.`);
+  await waitForSettled(page);
+  await expect(room.locator('[data-review-selected]')).toHaveText(`${intro} Today.`);
+  const group = changes.getByRole('group', { name: `Text ${intro}` });
+  await expect(group).toContainText('Saves to src/data/fixtures/book.json. Changes Field Quest, Pocket Atlas, and Reading Room.');
+  // The test queue checks the edit and stops before it makes a batch.
+  await group.getByRole('button', { name: 'Save text' }).click();
+  await waitForSettled(page);
+  await expect(changes.getByRole('status')).toHaveText('The test queue does not make batches.');
+
+  // One variant only: the shared file would also change the others, so an agent is the default.
+  await group.getByRole('button', { name: `Remove text change ${intro}` }).click();
+  await inspector.getByRole('button', { name: 'This variant' }).click();
+  await inspector.getByRole('textbox', { name: 'Text' }).fill(`${intro} Now.`);
+  await waitForSettled(page);
+  await expect(group).toContainText('Needs an agent');
+  await group.getByRole('button', { name: /^Edit the shared file instead \(also changes Pocket Atlas and Reading Room\)$/ }).click();
+  await expect(group).toContainText('Also changes Pocket Atlas and Reading Room.');
+  await expect(group.getByRole('button', { name: 'Save text' })).toBeVisible();
 });
 
 test('Cmd/Ctrl+Shift+C toggles Select element, and Escape ends it, on the board and inside a preview', async ({ page }) => {

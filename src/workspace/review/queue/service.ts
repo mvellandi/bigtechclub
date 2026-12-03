@@ -37,7 +37,7 @@ export function queueService({
   includes: (tested: string) => boolean;
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
   /** Runs text batches: Save text, Verify, Reject. */
-  batches: Pick<ReturnType<typeof batchEngine>, 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit'>;
+  batches: Pick<ReturnType<typeof batchEngine>, 'planText' | 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit'>;
   /** Runs after an operation that changes the queue. */
   changed?: () => void;
   /** Tells the agent that a batch of requests waits. Runs once per Send to agent. */
@@ -62,7 +62,7 @@ export function queueService({
     }
     const operation = await readOperation(req);
     const result = await apply(operation);
-    if (operation.type !== 'history' && operation.type !== 'list' && operation.type !== 'ledger') changed();
+    if (!['history', 'list', 'ledger', 'planText'].includes(operation.type)) changed();
     return result;
   }
 
@@ -113,6 +113,8 @@ export function queueService({
         dispatch(waiting.length);
         return { sent: waiting.length };
       }
+      case 'planText':
+        return batches.planText(operation);
       case 'saveText': {
         const { type: _type, ...edit } = operation;
         return batches.saveText(edit);

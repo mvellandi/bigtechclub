@@ -14,6 +14,7 @@ import { Message } from '../../board-message';
 import { Interaction, interactionLabel, mediaOptions } from '../../change-set';
 import { selectorFor } from '../../selection';
 import { textField } from '../../text-field';
+import { variantChoice } from '../../variant-choice';
 import {
   alignmentMatrix, colorInput, iconChoices, set, iconToggle, numberInput, optionalSection, read, resetAction, tip,
   type Ctx,
@@ -48,6 +49,7 @@ function targetLayer(c: Ctx, variantName: string) {
     componentState(c),
     textField(c),
     h.div.class('row').children(
+      variantChoice(c),
       identity.reviewKey && iconChoices(c, {
         id: 'instances', label: 'Elements', value: scope.instances,
         choices: [

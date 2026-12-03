@@ -1,10 +1,10 @@
 import { UiSchema } from 'effect/ui';
 import { Schema } from 'effect';
 import { Width } from './board-state';
-import { Change, Scope, TextVariants } from './change-set';
+import { Change, Scope } from './change-set';
 import { FrameEvent } from './preview-frame';
 import { InspectorId } from './inspectors';
-import { QueueView, Reference, RequestRecord } from './queue/protocol';
+import { QueueView, Reference, RequestRecord, TextEdit, TextOption } from './queue/protocol';
 
 /** The panel section that shows the result of a queue operation. */
 const QueuePlace = Schema.Literals(['changes', 'requests', 'sync']);
@@ -33,12 +33,21 @@ export const Message = UiSchema.TaggedEnum({
   ChangesCommitted: { changes: Schema.Array(Change), request: Schema.Boolean },
   /** Saves the note, then submits every change to the selected element as one request. */
   RequestChange: {},
-  /** The element's own text, edited in the Text field. */
+  /** The element's own text, edited in the Text field. One draft per selected variant. */
   TextEdited: { text: Schema.String },
-  TextVariantsChanged: { variants: TextVariants },
-  /** Makes a text batch for the selected element's text change. Verify under Requests commits it. */
-  SaveText: {},
+  /** This variant: the selection keeps only the first variant. All variants: every focused variant adds its matching element. */
+  VariantsChosen: { all: Schema.Boolean },
+  /** The queue's answer to planText for one text group. */
+  TextPlanned: { key: Schema.String, options: Schema.Array(TextOption), error: Schema.NullOr(Schema.String) },
+  /** Chooses another handling for a text group in Changes. */
+  TextHandlingChosen: { key: Schema.String, handling: Schema.String },
+  /** Makes one text batch for a text group. Verify under Requests commits it. */
+  SaveText: { edit: TextEdit },
   TextSaved: { status: Schema.String },
+  /** Submits a text group's drafts to the agent, one request per variant. */
+  RequestText: { ids: Schema.Array(Schema.String) },
+  /** Removes drafts by ID. */
+  RemoveMany: { ids: Schema.Array(Schema.String) },
   ShowChanges: { show: Schema.Boolean },
   Reveal: { change: Change },
   Remove: { id: Schema.String },

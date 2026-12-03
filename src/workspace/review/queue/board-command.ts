@@ -72,7 +72,7 @@ export const closedBatchStatuses: readonly BatchRecord['status'][] = ['integrate
 export function inBatch(batch: BatchRecord, change: Change) {
   const { input } = batch;
   return Boolean(change.text) && change.app === input.app && change.text!.before === input.before && change.text!.after === input.after &&
-    change.text!.variants === input.variants && (input.variants === 'all' || change.variant === input.variant);
+    input.variants.includes(change.variant);
 }
 
 /** Removes the stored drafts of verified, rejected, and withdrawn requests and batches. Their records stay in the queue. */

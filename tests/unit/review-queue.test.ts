@@ -42,7 +42,7 @@ async function start() {
   const queue = openQueue(join(dir, 'queue.sqlite'), () => now, 100);
   const handle = queueService({
     store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
-    batches: { saveText: unused, verify: unused, reject: unused, withdraw: unused, resubmit: unused },
+    batches: { planText: unused, saveText: unused, verify: unused, reject: unused, withdraw: unused, resubmit: unused },
     changed: () => events.push('changed'), dispatch: count => events.push('dispatch ' + count),
   });
   const server = createServer((req, res) => handle(req, res, () => { res.writeHead(404).end(); }));

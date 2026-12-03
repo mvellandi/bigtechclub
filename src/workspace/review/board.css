@@ -70,9 +70,17 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 .property input { min-width: 0; padding: .25rem .45rem; }
 .property.changed input { border-color: var(--accent); background: #fff5f1; }
 .property .reset { padding: .1rem; border: 0; background: none; color: var(--accent); }
-.text-edit { display: flex; align-items: center; gap: .4rem; margin-block: .5rem; }
-.text-edit input { flex: 1; min-width: 0; font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .4rem; }
-.text-edit.changed input { border-color: #e4572e; }
+.text-edit { margin-block: .5rem; }
+.text-edit textarea {
+  box-sizing: border-box; width: 100%; min-height: 2.25rem; field-sizing: content; resize: vertical;
+  font: inherit; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .4rem;
+}
+.text-edit.changed textarea { border-color: #e4572e; }
+.text-changes { display: grid; gap: .5rem; }
+.text-group { display: grid; gap: .35rem; padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }
+.text-group p { margin: 0; }
+.text-group .plan { color: #6a5d86; }
+.text-group .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .note textarea { font: inherit; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: .4rem; resize: vertical; }
 .toggle { display: flex !important; }
 .change-group { display: grid; gap: .5rem; padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }
