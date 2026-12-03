@@ -51,7 +51,7 @@ export type RequestRecord = typeof RequestRecord.Type;
 /** A text edit from the board's Text field (see text-source.ts). */
 export const TextEdit = Schema.Struct({ app: NonEmpty, variant: NonEmpty, variants: TextVariants, before: NonEmpty, after: NonEmpty });
 export type TextEdit = typeof TextEdit.Type;
-/** Batch statuses. See specs/job-protocol.qnt, which uses the same names. */
+/** Batch statuses. specs/README.md defines them for the job protocol and its traces. */
 export const BatchStatus = Schema.Literals([
   'queued', 'claimed', 'candidate', 'blocked', 'accepting', 'prepared', 'integrated', 'stale', 'failed', 'rejected', 'withdrawn',
 ]);

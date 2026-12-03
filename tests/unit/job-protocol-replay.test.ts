@@ -1,27 +1,26 @@
-// Replays the model's traces (specs/traces/job-protocol.json, from `npm run spec:traces`) against the real queue
-// store, batch engine, and git in a temporary repository. After each step, the queue and git must hold the state
-// that the model expects. Workers are test functions that change files; no agent runs.
+// Replays job protocol traces (specs/traces/job-protocol.json; format and rules in specs/README.md) against the real
+// queue store, batch engine, and git in a temporary repository. After each step, the queue and git must hold the
+// expected state. Workers are test functions that change files; no agent runs. This test does not depend on the
+// tool that wrote the traces.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Schema } from 'effect';
 import { expect, test } from 'vitest';
 import { batchEngine } from '../../src/workspace/review/queue/batch-engine.ts';
 import * as git from '../../src/workspace/review/queue/git-candidates.ts';
 import type { BatchRecord } from '../../src/workspace/review/queue/protocol.ts';
 import type { Scope } from '../../src/workspace/review/queue/scopes.ts';
 import { openQueue } from '../../src/workspace/review/queue/store.ts';
+import { TraceFile, type TraceStep } from '../support/job-protocol-trace.ts';
 
-type Expected = {
-  jobs: Record<string, { status: string; rev: number; gen: number; base: number; commit: number }>;
-  main: string[];
-  dirty: string[];
-};
-type Step = { action: string; picks: Record<string, string | boolean | null>; expected: Expected };
+type Step = TraceStep;
 
-const traces: Step[][] = JSON.parse(readFileSync(new URL('../../specs/traces/job-protocol.json', import.meta.url), 'utf8'));
+const { traces } = Schema.decodeUnknownSync(TraceFile)(
+  JSON.parse(readFileSync(new URL('../../specs/traces/job-protocol.json', import.meta.url), 'utf8')));
 
-// The model's scopes (WRITE_SCOPE and CHECK_SCOPE_OF in specs/job-protocol.qnt).
+// The scopes of the trace format (specs/README.md).
 const writeScope: Record<string, string[]> = { j1: ['variant.css'], j2: ['variant.css', 'page.ts'] };
 const checkScope: Record<string, string[]> = { j1: ['variant.css', 'shared.css'], j2: ['variant.css', 'page.ts', 'shared.css'] };
 const scope = (name: string): Scope => ({
@@ -29,7 +28,7 @@ const scope = (name: string): Scope => ({
 });
 const input = { app: 'Club Web', variant: 'field-quest', variants: 'this', before: 'a', after: 'b' } as const;
 
-function replay(trace: Step[]) {
+function replay(trace: readonly Step[]) {
   const dir = mkdtempSync(join(tmpdir(), 'job-protocol-replay-'));
   const root = join(dir, 'repo');
   const run = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();

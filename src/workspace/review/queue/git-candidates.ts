@@ -1,5 +1,5 @@
 // Git operations for candidates (private plans: product/change-management.md, sections 1 and 7; model:
-// specs/job-protocol.qnt). A worker changes files in its own worktree. The queue freezes the result as a
+// specs/README.md). A worker changes files in its own worktree. The queue freezes the result as a
 // candidate commit on the base and pins it with a private ref. Verify applies the change to the current
 // main in memory (git merge-tree), creates the integration commit, and fast-forwards main only if main
 // still names the prepared head. None of these steps writes the main checkout's working files, except the

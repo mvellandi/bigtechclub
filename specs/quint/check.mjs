@@ -1,4 +1,5 @@
-// Checks the job protocol model (specs/job-protocol.qnt).
+// Checks the Quint model of the job protocol (specs/quint/job-protocol.qnt). Quint is one oracle for the
+// protocol in specs/README.md; the codebase does not depend on it.
 // The checked module must have no invariant violation, and the simulation must reach every witness.
 // Each mutant module removes one protection and must break its named invariant, which shows that the
 // invariant detects that fault. A tool error is a failure, not a detected fault.
@@ -8,7 +9,7 @@
 //                                 (minutes; needs the Java from mise.toml)
 import { spawnSync } from 'node:child_process';
 
-const spec = 'specs/job-protocol.qnt';
+const spec = 'specs/quint/job-protocol.qnt';
 const exhaustive = process.argv[2] === 'verify';
 const invariants = [
   'onlyAcceptedIntegrates', 'closedNeverIntegrates', 'gitWriteIsRecovered', 'integratedOnce', 'recordedCommitMatches',

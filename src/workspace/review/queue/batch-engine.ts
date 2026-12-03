@@ -1,4 +1,4 @@
-// Runs text batches through the job protocol (model: specs/job-protocol.qnt). The queue is the worker for a
+// Runs text batches through the job protocol (model: specs/README.md). The queue is the worker for a
 // text batch: it applies the edit with text-source.ts in its own worktree, so no agent runs. Verify then
 // prepares, integrates, and records the candidate. Each step is a store transition, so a crash between the
 // git write and the record is repaired by repeating Verify.

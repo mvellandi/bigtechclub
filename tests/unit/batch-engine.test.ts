@@ -1,5 +1,5 @@
 // Text batches end to end against a temporary git repository: Save text makes a candidate in the queue's own
-// worktree, and Verify commits it to main. No agent runs (model: specs/job-protocol.qnt).
+// worktree, and Verify commits it to main. No agent runs (model: specs/README.md).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

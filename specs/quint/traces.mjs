@@ -1,4 +1,4 @@
-// Generates the replay traces for tests/unit/job-protocol-replay.test.ts from the model (specs/job-protocol.qnt).
+// Generates the job protocol traces (format: specs/README.md) from the Quint model (specs/quint/job-protocol.qnt).
 // It simulates many runs, keeps a small set that together reach every action and every status, and writes each
 // step as the action, its choices, and the expected state. Run after a change to the model:
 //   npm run spec:traces
@@ -11,7 +11,7 @@ const runs = 3000;
 const keep = 40;
 const directory = mkdtempSync(join(tmpdir(), 'job-protocol-traces-'));
 const result = spawnSync('npx', [
-  'quint', 'run', 'specs/job-protocol.qnt', '--main=jobProtocolChecked', '--mbt', '--seed=20261203',
+  'quint', 'run', 'specs/quint/job-protocol.qnt', '--main=jobProtocolChecked', '--mbt', '--seed=20261203',
   `--max-samples=${runs}`, `--n-traces=${runs}`, '--max-steps=30', `--out-itf=${join(directory, 'trace_{seq}.itf.json')}`,
 ], { encoding: 'utf8' });
 if (result.status !== 0) {
@@ -68,5 +68,6 @@ while (chosen.length < keep) {
   chosen.push(best.trace);
   best.trace.features.forEach(feature => covered.add(feature));
 }
-writeFileSync('specs/traces/job-protocol.json', JSON.stringify(chosen.map(trace => trace.steps)) + '\n');
+const file = { format: 'job-protocol-trace/1', source: 'specs/quint/job-protocol.qnt', traces: chosen.map(trace => trace.steps) };
+writeFileSync('specs/traces/job-protocol.json', JSON.stringify(file) + '\n');
 console.log(`Kept ${chosen.length} traces of ${traces.length}. Covered: ${[...covered].sort().join(', ')}`);
