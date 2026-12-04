@@ -26,7 +26,7 @@ async function start() {
   const handle = queueService({
     store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
     batches: {
-      planText: unused, saveText: unused, verify: unused, reject: unused, resubmit: unused, claim: unused, report: unused, block: unused,
+      planText: unused, saveText: unused, verify: unused, reject: unused, resubmit: async ref => queue.batches.resubmit(ref, commit), claim: unused, report: unused, block: unused,
       workspace: () => null, withdraw: async ref => queue.batches.withdraw(ref),
     },
     changed: () => events.push('changed'), dispatch: count => events.push('dispatch ' + count),
@@ -127,6 +127,17 @@ test('a text request may change shared files; a shared change request has the sh
   expect((await history(client)).batches.map(batch => batch.scope).sort()).toEqual(['shared', 'shared+variant/club-web/field-quest']);
   // A shared request is a note.
   expect((await client.post({ type: 'submit', submission: { ...submission, key: 'shared-style', scope: 'shared' } })).status).toBe(400);
+});
+
+test('Send again on an agent batch calls the agent webhook', async () => {
+  const client = await start();
+  await submit(client);
+  await client.post({ type: 'dispatch' });
+  const [batch] = (await history(client)).batches;
+  await client.post({ type: 'withdrawBatch', ref: batch });
+  events = [];
+  expect(await (await client.post({ type: 'resubmitBatch', ref: batch })).json()).toMatchObject({ kind: 'agent', revision: 2, status: 'queued' });
+  expect(events).toEqual(['dispatch 1', 'changed']);
 });
 
 test('a request has one kind of change', async () => {

@@ -134,8 +134,12 @@ export function queueService({
         return batches.reject(operation.ref);
       case 'withdrawBatch':
         return batches.withdraw(operation.ref);
-      case 'resubmitBatch':
-        return batches.resubmit(operation.ref);
+      case 'resubmitBatch': {
+        const batch = await batches.resubmit(operation.ref);
+        // A new agent revision needs a worker: call the agent webhook as Send to agent does.
+        if (batch.kind === 'agent') dispatch(1);
+        return batch;
+      }
       case 'ledger':
         return queue.batches.ledger(operation.id);
       case 'openCandidate': {
