@@ -100,9 +100,9 @@ export type AgentInput = typeof AgentInput.Type;
 /**
  * A job whose candidate is accepted or rejected as one change. An `edit` batch is one Save of the Edits row: the queue
  * applies it and commits it at once. A `text` batch is one Save text edit, which the queue applies. An `agent` batch
- * holds one request that an agent applies in a worktree that the queue makes. `session` links the agent's session.
+ * holds one request that an agent applies in a worktree that the queue makes.
  */
-const batchFields = { ...BatchEvent.fields, scope: NonEmpty, base: Commit, session: Schema.NullOr(Schema.String) };
+const batchFields = { ...BatchEvent.fields, scope: NonEmpty, base: Commit };
 export const BatchRecord = Schema.Union([
   Schema.Struct({ ...batchFields, kind: Schema.Literal('edit'), input: EditInput }),
   Schema.Struct({ ...batchFields, kind: Schema.Literal('text'), input: TextEdit }),
@@ -180,8 +180,6 @@ export const Operation = Schema.Union([
   Schema.Struct({ type: Schema.Literal('planText'), app: NonEmpty, variants: Schema.NonEmptyArray(NonEmpty), before: NonEmpty }),
   /** Save on the Edits row: the queue writes the styles and texts in its own worktree, then commits them to main. */
   Schema.Struct({ type: Schema.Literal('saveEdits'), input: EditInput }),
-  /** The webhook session names the agent session that works on a batch. The board links it. */
-  Schema.Struct({ type: Schema.Literal('assignBatch'), ref: Reference, session: NonEmpty }),
   /** Makes a text batch: the queue applies the edit in its own worktree (see text-source.ts). Verify commits it. */
   Schema.Struct({ type: Schema.Literal('saveText'), ...TextEdit.fields }),
   /** Verify: commits the named candidate onto the current main. Repeating it after a crash returns the same commit. */

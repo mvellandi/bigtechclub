@@ -217,7 +217,7 @@ test('changes accumulate across pages and survive a reload; edits and notes get 
   const note = page.getByRole('group', { name: 'member-profile (mina-rao)' });
   await expect(note).toContainText('not sent');
   await expect(note.getByRole('button', { name: 'Send to the agent' })).toBeVisible();
-  await expect(note.getByRole('button', { name: 'No result yet' })).toBeDisabled();
+  await expect(note.locator('.row-actions .state-button')).toHaveCount(2);
 
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('review-board:changes') ?? '[]'));
   expect(stored.map((change: { path: string }) => change.path)).toEqual(['/members', '/members/mina-rao', '/members/mina-rao']);
@@ -413,7 +413,7 @@ test('Send gives a note to the agent as its own batch; Withdraw moves it to Hist
   await page.getByLabel('Widths').selectOption({ label: 'Phone (≤ 480 px)' });
   const note = 'Give the card more room at phone width.';
   const row = await noteRow(page, 'member-card (mina-rao)', note);
-  await expect(row.getByRole('button', { name: 'No result yet' })).toBeDisabled();
+  await expect(row.locator('.row-actions .state-button')).toHaveCount(2);
 
   await row.getByRole('button', { name: 'Send to the agent' }).click();
   await waitForSettled(page);

@@ -1,11 +1,11 @@
 // The Changes section has two row types (private plans: product/simple-change-flow.md).
 // 1. Edits: the reviewer's style and text drafts of the app. Save writes and commits them at once; Discard drops them.
 // 2. Agent rows: one per note (or text that no exact edit can change). Send gives it to an agent; the row then shows
-//    the agent's state: waiting, A (the agent works; links its session), accept, or a problem. Withdraw stops it.
+//    the agent's state in the same button: waiting, working, accept, or a problem. Withdraw stops it.
 // The expand arrow at the start of a row shows its details. History keeps the closed work.
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { Check, Info, LoaderCircle, Save, Send, TriangleAlert, Undo2, X, type IconNode } from 'lucide';
+import { Check, LoaderCircle, Save, Send, TriangleAlert, Undo2, X, type IconNode } from 'lucide';
 import { icon } from '../../ui/icon';
 import { tip } from './controls/controls';
 import { appFor, type Board } from './board-state';
@@ -174,22 +174,6 @@ const batchLabels: Record<BatchRecord['status'], string> = {
   prepared: 'not committed', integrated: 'committed', stale: 'main changed', failed: 'checks failed', rejected: 'withdrawn', withdrawn: 'withdrawn',
 };
 
-/** The agent session link that the webhook session recorded, as `[title](url)` or a bare URL. */
-function sessionOf(batch: BatchRecord) {
-  const match = batch.session && /^\[(.+)\]\((.+)\)$/.exec(batch.session);
-  return match ? { title: match[1], url: match[2] } : batch.session ? { title: batch.session, url: batch.session } : null;
-}
-
-/** The A button: the agent works on this row. It links the agent's T3 Code session. */
-function agentLink(h: Html.H<Message>, model: Board, batch: BatchRecord) {
-  const session = sessionOf(batch);
-  const label = session ? `Agent session: ${session.title}` : 'An agent works on this. Its session is not known yet.';
-  return tip({ h, model }, `agent:${batch.id}:a`, label, tooltip => tooltip.trigger(session
-    ? h.a.class('icon-button state-button agent-letter').attrs({ href: session.url, 'aria-label': label, 'data-state': 'agent' })
-    : h.button.class('icon-button state-button agent-letter').attrs({ type: 'button', 'aria-label': label, 'data-state': 'agent', 'aria-disabled': 'true' }))
-    .children('A'));
-}
-
 function agentRow(h: Html.H<Message>, model: Board, row: AgentRow) {
   const { batch } = row;
   const status = batch?.status ?? null;
@@ -202,20 +186,20 @@ function agentRow(h: Html.H<Message>, model: Board, row: AgentRow) {
     ? Message.BatchAction({ action: kind, ref, candidate: kind === 'verify' ? batch!.candidate : null }) : null;
   const id = (part: string) => `agent:${row.key}:${part}`;
 
-  const send = !batch
-    ? iconButton(h, model, id('send'), row.proposal ? 'Authorize and send to the agent' : 'Send to the agent', Send,
+  // One state button, like Save on the Edits row: Send, then the spinner while the batch waits and while the agent works,
+  // then Accept (a save), then the spinner while the queue commits, then the green check.
+  const main = !batch
+    ? iconButton(h, model, id('state'), row.proposal ? 'Authorize and send to the agent' : 'Send to the agent', Send,
       model.queueBusy || !model.queue ? null : row.proposal ? Message.AuthorizeProposal({ request: row.proposal }) : Message.SendDrafts({ ids: [...row.ids] }))
-    : status === 'queued' ? stateIcon(h, model, id('send'), 'Waiting for the agent', LoaderCircle, 'processing')
-    : agentLink(h, model, batch);
-  // Accepting the result is a save, like Save on the Edits row: Save, then the spinner, then the green check.
-  const info = done ? stateIcon(h, model, id('info'), 'Committed', Check, 'accepted')
-    : committing ? stateIcon(h, model, id('info'), 'Committing', LoaderCircle, 'processing')
-    : status === 'candidate' ? iconButton(h, model, id('info'), 'Accept and commit', Save, action('verify'))
-    : problem ? stateIcon(h, model, id('info'), `${batchLabels[status!]}: ${row.reason ?? ''}`.trim(), TriangleAlert, 'failed')
-    : iconButton(h, model, id('info'), 'No result yet', Info, null);
+    : done ? stateIcon(h, model, id('state'), 'Committed', Check, 'accepted')
+    : committing ? stateIcon(h, model, id('state'), 'Committing', LoaderCircle, 'processing')
+    : status === 'queued' ? stateIcon(h, model, id('state'), 'Waiting for the agent', LoaderCircle, 'processing')
+    : status === 'claimed' ? stateIcon(h, model, id('state'), 'The agent is working', LoaderCircle, 'agent')
+    : status === 'candidate' ? iconButton(h, model, id('state'), 'Accept and commit', Save, action('verify'))
+    : stateIcon(h, model, id('state'), `${batchLabels[status!]}: ${row.reason ?? ''}`.trim(), TriangleAlert, 'failed');
   const remove = !batch
     ? row.proposal ? null : iconButton(h, model, id('remove'), 'Remove', X, Message.RemoveMany({ ids: [...row.ids] }))
-    : iconButton(h, model, id('remove'), status === 'candidate' ? 'Withdraw: reject the result' : status === 'claimed' ? 'The agent is working' : 'Withdraw',
+    : iconButton(h, model, id('remove'), status === 'candidate' ? 'Withdraw: reject the result' : 'Withdraw',
       Undo2, done || committing ? null : status === 'candidate' ? action('reject') : ['queued', 'blocked', 'stale', 'failed'].includes(status!) ? action('withdraw') : null);
 
   const live = status === 'claimed';
@@ -237,7 +221,7 @@ function agentRow(h: Html.H<Message>, model: Board, row: AgentRow) {
         }).children('Request shared change'),
       ),
     ),
-    h.div.class('row-actions').children(send, info, remove),
+    h.div.class('row-actions').children(main, remove),
   );
 }
 

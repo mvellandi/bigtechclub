@@ -26,7 +26,7 @@ async function start() {
   const handle = queueService({
     store: () => queue, commit: () => commit, includes: tested => tested === commit || ancestors.includes(tested), loadPreviewValidator: async () => () => {},
     batches: {
-      planText: unused, saveText: unused, saveEdits: unused, assign: (ref, session) => queue.batches.assign(ref, session), verify: unused, reject: unused, resubmit: async ref => queue.batches.resubmit(ref, commit), claim: unused, report: unused, block: unused,
+      planText: unused, saveText: unused, saveEdits: unused, verify: unused, reject: unused, resubmit: async ref => queue.batches.resubmit(ref, commit), claim: unused, report: unused, block: unused,
       workspace: () => null, withdraw: async ref => queue.batches.withdraw(ref),
     },
     changed: () => events.push('changed'), dispatch: count => events.push('dispatch ' + count),
@@ -96,7 +96,7 @@ test('Send to agent makes one batch per request, once, and skips proposals; the 
   const view = await history(client);
   const of = (id: string) => view.batches.find(batch => batch.kind === 'agent' && batch.input.requests[0].id === id)!;
   expect(of(style.id)).toMatchObject({ kind: 'agent', status: 'queued', base: baseCommit, scope: 'variant/club-web/field-quest',
-    session: null, input: { app: 'Club Web', variants: ['field-quest'], kind: 'style', requests: [{ id: style.id, revision: 1 }] } });
+    input: { app: 'Club Web', variants: ['field-quest'], kind: 'style', requests: [{ id: style.id, revision: 1 }] } });
   expect(of(note.id).input).toMatchObject({ kind: 'note' });
   expect(of(atlas.id).scope).toBe('variant/club-web/pocket-atlas');
   expect(view.requests.find(request => request.id === proposed.id)?.status).toBe('proposed');
@@ -105,9 +105,6 @@ test('Send to agent makes one batch per request, once, and skips proposals; the 
   // list shows the queued agent batches with their requests, for the webhook task.
   const listed = await (await client.post({ type: 'list' })).json() as { batch: BatchRecord; requests: RequestRecord[] }[];
   expect(listed.map(entry => entry.requests[0].id).sort()).toEqual([style.id, note.id, atlas.id].sort());
-
-  const assigned = await client.post({ type: 'assignBatch', ref: of(note.id), session: 't3code://thread/one' });
-  expect(await assigned.json()).toMatchObject({ id: of(note.id).id, session: 't3code://thread/one' });
 });
 
 test('a text request may change shared files; a shared change request has the shared scope', async () => {

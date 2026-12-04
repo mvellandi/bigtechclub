@@ -66,7 +66,7 @@ test('Save commits the style and text edits at once; the frames show the drafts 
   await page.getByLabel('Show changes in previews').count().then(count => expect(count).toBe(0));
 });
 
-test('A note goes to an agent: A links its session, Watch shows its worktree live, and the check commits the result', async ({ page }) => {
+test('A note goes to an agent: one button shows its state, Watch shows its worktree live, and the check commits the result', async ({ page }) => {
   // The page loses the dev server's queue event, as a preview tab does after a server restart. Hot updates still
   // arrive. The board must see each queue change by polling while the batch waits.
   await page.routeWebSocket(/^ws:\/\/[^/]+\/\?token=/, ws => {
@@ -107,12 +107,10 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   const ref = { id: queued.id, revision: queued.revision };
   const work = await sendQueueOperation(repository.url, { type: 'claimBatch', ref, worker: 'test' }) as AgentWork;
   await expect(row).toContainText('agent working');
-  await expect(row.getByRole('button', { name: 'An agent works on this. Its session is not known yet.' })).toHaveText('A');
-  await sendQueueOperation(repository.url, { type: 'assignBatch', ref, session: '[Batch note](t3-thread://v2/env/thread-1)' });
-  const session = row.getByRole('link', { name: 'Agent session: Batch note' });
-  await expect(session).toHaveAttribute('href', 't3-thread://v2/env/thread-1');
-  await expect(session).toHaveAttribute('data-state', 'agent');
-  await expect(row.getByRole('button', { name: 'The agent is working' })).toBeDisabled();
+  // Two buttons, as on the Edits row: the state button and Withdraw. Withdraw is off while the agent works.
+  await expect(row.locator('.row-actions .state-button')).toHaveCount(2);
+  await expect(row.getByRole('button', { name: 'The agent is working' })).toHaveAttribute('data-state', 'agent');
+  await expect(row.getByRole('button', { name: 'Withdraw' })).toHaveAttribute('aria-disabled', 'true');
 
   await row.locator('summary').first().click();
   await row.getByRole('button', { name: 'Watch' }).click();

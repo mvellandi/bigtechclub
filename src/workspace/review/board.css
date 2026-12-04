@@ -113,10 +113,9 @@ label { display: inline-flex; gap: .35rem; align-items: center; }
 .state-button[data-state="agent"] { background: var(--state-agent); color: var(--state-agent-ink); border-color: var(--state-agent); }
 .state-button[data-state="accepted"] { background: var(--state-accepted); color: var(--state-accepted-ink); border-color: var(--state-accepted); }
 .state-button[data-state="failed"] { background: var(--state-failed); color: var(--state-failed-ink); border-color: var(--state-failed); }
-.agent-letter { font-weight: 700; font-size: .9rem; }
-.state-button[data-state="processing"] svg { animation: state-spin 1.2s linear infinite; }
+.state-button:is([data-state="processing"], [data-state="agent"]) svg { animation: state-spin 1.2s linear infinite; }
 @keyframes state-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .state-button[data-state="processing"] svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .state-button svg { animation: none; } }
 .link { padding: 0; border: 0; background: none; text-align: start; text-decoration: underline; text-underline-offset: .2em; font-weight: 600; }
 .where { color: #5b5272; }
 

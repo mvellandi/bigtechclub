@@ -47,7 +47,7 @@ export function queueService({
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
   /** Runs text batches: Save text, Verify, Reject. */
   batches: Pick<ReturnType<typeof batchEngine>,
-    'planText' | 'saveText' | 'saveEdits' | 'assign' | 'verify' | 'reject' | 'withdraw' | 'resubmit' | 'claim' | 'report' | 'block' | 'workspace'>;
+    'planText' | 'saveText' | 'saveEdits' | 'verify' | 'reject' | 'withdraw' | 'resubmit' | 'claim' | 'report' | 'block' | 'workspace'>;
   /** Runs the preview of one candidate, or of an agent's worktree while it works, for the board's panes. */
   candidates?: { open: (batch: BatchRecord, workspace?: string | null) => Promise<CandidateView>; close: () => void };
   /** Runs after an operation that changes the queue. */
@@ -121,8 +121,6 @@ export function queueService({
       }
       case 'saveEdits':
         return batches.saveEdits(operation.input);
-      case 'assignBatch':
-        return batches.assign(operation.ref, operation.session);
       case 'verifyBatch': {
         const batch = await batches.verify(operation.ref, operation.candidate);
         if (batch.kind !== 'agent' || batch.status !== 'stale') return batch;

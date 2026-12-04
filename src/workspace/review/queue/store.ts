@@ -28,14 +28,13 @@ CREATE TABLE IF NOT EXISTS batch_events (
   FOREIGN KEY (id, revision) REFERENCES batch_revisions (id, revision)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS batch_events_revision ON batch_events (id, revision, seq);
-CREATE TABLE IF NOT EXISTS batch_sessions (id TEXT PRIMARY KEY, session TEXT NOT NULL) STRICT;
 `;
 
 const batchWithStatus = `
-SELECT r.kind, r.scope, r.base, r.input, s.session, e.*
+SELECT r.kind, r.scope, r.base, r.input, e.*
 FROM batch_revisions r JOIN batch_events e ON e.seq = (
   SELECT MAX(seq) FROM batch_events WHERE id = r.id AND revision = r.revision
-) LEFT JOIN batch_sessions s ON s.id = r.id
+)
 WHERE r.revision = (SELECT MAX(revision) FROM batch_revisions WHERE id = r.id)`;
 
 type EventRow = {
@@ -43,7 +42,7 @@ type EventRow = {
   token: string | null; expires_at: number | null; candidate: string | null; files: string; head: string | null;
   commit_sha: string | null; reason: string | null;
 };
-type BatchRow = EventRow & { kind: BatchRecord['kind']; scope: string; base: string; input: string; session: string | null };
+type BatchRow = EventRow & { kind: BatchRecord['kind']; scope: string; base: string; input: string };
 
 function batchEvent(row: EventRow): BatchEvent {
   return {
@@ -54,7 +53,7 @@ function batchEvent(row: EventRow): BatchEvent {
 }
 
 function batchRecord(row: BatchRow): BatchRecord {
-  return { ...batchEvent(row), kind: row.kind, scope: row.scope, base: row.base, session: row.session, input: JSON.parse(row.input) } as BatchRecord;
+  return { ...batchEvent(row), kind: row.kind, scope: row.scope, base: row.base, input: JSON.parse(row.input) } as BatchRecord;
 }
 
 /** Statuses after which a batch takes no more work. */
@@ -158,13 +157,6 @@ export function openQueue(path: string, clock = Date.now, leaseMs = 30 * 60_000)
     ledger: (id: string) => transaction(() => (batchLedger.all(id) as EventRow[]).map(batchEvent)),
     create: (input: { kind: 'text'; scope: string; base: string; input: TextEdit } | { kind: 'edit'; scope: string; base: string; input: EditInput }) =>
       transaction(now => createBatch(input, now)),
-    /** Records the agent session that works on the batch. The board links it. */
-    assign: (ref: typeof Reference.Type, session: string) => transaction(() => {
-      requireBatch(ref, ['queued', 'claimed', 'candidate', 'blocked']);
-      db.prepare('INSERT INTO batch_sessions (id, session) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET session = excluded.session')
-        .run(ref.id, session);
-      return currentBatch(ref.id);
-    }),
     /** A worker takes a queued batch. Each claim is a new attempt; the token proves the claim. */
     claim(ref: typeof Reference.Type, worker: string, lease = leaseMs) {
       return transaction(now => {

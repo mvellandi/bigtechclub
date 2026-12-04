@@ -250,7 +250,6 @@ export function batchEngine(options: {
       return applyText(store().batches.create({ kind: 'text', scope: name, base: git.head(root), input: edit }));
     }),
     saveEdits: (input: EditInput) => serial(() => saveEdits(input)),
-    assign: (ref: Ref, session: string) => store().batches.assign(ref, session),
     verify: (ref: Ref, candidate: string) => serial(() => {
       const batch = store().batches.get(ref.id);
       if (batch?.status === 'candidate') store().batches.verify(ref, candidate, scope(batch.scope).write);
