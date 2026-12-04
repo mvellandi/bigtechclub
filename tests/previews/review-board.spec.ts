@@ -24,6 +24,14 @@ function style(frame: FrameLocator, selector: string, property: string) {
 }
 
 const mina = '[data-review-key="mina-rao"]';
+
+/** Opens the Edits row and returns one variant's edits in it. */
+async function edits(page: Page, variant: string) {
+  const row = page.getByRole('group', { name: 'Edits' });
+  await expect(row).toBeVisible();
+  if (!await row.locator('details').first().evaluate(element => element.hasAttribute('open'))) await row.locator('summary').first().click();
+  return row.getByRole('region', { name: `${variant} edits` });
+}
 const luca = '[data-review-key="luca-meyer"]';
 
 async function selectCard(page: Page, variant: string, card = mina) {
@@ -104,8 +112,7 @@ test('an inspector edit changes only the selected instance in the selected varia
   expect(await style(fieldQuest, luca, 'padding-top')).toBe(original);
   expect(await style(pocketAtlas, mina, 'padding-top')).toBe(atlasOriginal);
 
-  const changes = page.getByRole('region', { name: 'Field Quest changes' });
-  await expect(changes).toContainText(`padding-top ${original} → 28px`);
+  await expect(await edits(page, 'Field Quest')).toContainText(`padding-top ${original} → 28px`);
 
   await page.getByLabel('Show changes in previews').uncheck();
   await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe(original);
@@ -114,7 +121,7 @@ test('an inspector edit changes only the selected instance in the selected varia
 
   await page.getByRole('button', { name: 'Reset Padding top' }).click();
   await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe(original);
-  await expect(changes).toBeHidden();
+  await expect(page.getByRole('group', { name: 'Edits' })).toBeHidden();
 });
 
 test('a click in another preview adds its matching element to the selection, and each edit applies to both variants', async ({ page }) => {
@@ -146,8 +153,8 @@ test('a click in another preview adds its matching element to the selection, and
   await expect.poll(() => style(fieldQuest, mina, 'padding-top')).toBe('29px');
   await expect.poll(() => style(pocketAtlas, mina, 'padding-top')).toBe('29px');
   await expect(pocketAtlas.locator(`${mina}[data-review-selected]`)).toHaveAttribute('data-review-selected', 'additional');
-  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toContainText('→ 29px');
-  await expect(page.getByRole('region', { name: 'Field Quest changes' })).toContainText('→ 29px');
+  await expect(await edits(page, 'Pocket Atlas')).toContainText('→ 29px');
+  await expect(await edits(page, 'Field Quest')).toContainText('→ 29px');
 
   // A second click removes the variant from the selection. Escape, also inside a preview, clears the selection.
   await linkLayer.click({ position: await middle() });
@@ -182,12 +189,11 @@ test('a width-scoped edit applies only to matching preview widths', async ({ pag
   await selectCard(page, 'Field Quest');
   await page.getByLabel('Widths').selectOption({ label: 'Desktop (≥ 1025 px)' });
   await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('28px');
-  await expect(page.getByRole('region', { name: 'Field Quest changes' })).toContainText('Desktop');
+  await expect(await edits(page, 'Field Quest')).toContainText('Desktop');
   expect(await style(fieldQuest, mina, 'padding-top')).not.toBe('28px');
 });
 
-test('changes accumulate across pages, survive a reload, and export as one change set', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('changes accumulate across pages and survive a reload; edits and notes get separate rows', async ({ page }) => {
   await page.goto(board + '&path=/members');
   await selectCard(page, 'Field Quest');
   await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('28px');
@@ -204,51 +210,42 @@ test('changes accumulate across pages, survive a reload, and export as one chang
   await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status')).toHaveText('Note saved.');
 
   await page.reload();
-  const changes = page.getByRole('region', { name: 'Field Quest changes' });
-  await expect(changes.getByText('Field Quest · 3')).toBeVisible();
-  await expect(changes.getByRole('button', { name: 'Copy change set' })).toBeHidden();
-  await changes.locator('summary').click();
-  await expect(changes.getByRole('listitem')).toHaveCount(3);
-  await changes.locator('summary').click();
-  await expect(changes.getByRole('button', { name: 'Copy change set' })).toBeHidden();
-  await changes.locator('summary').click();
+  const row = page.getByRole('group', { name: 'Edits' });
+  await expect(row.getByText('Edits · 2')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Save edits' })).toBeVisible();
+  await expect((await edits(page, 'Field Quest')).getByRole('listitem')).toHaveCount(2);
+  const note = page.getByRole('group', { name: 'member-profile (mina-rao)' });
+  await expect(note).toContainText('not sent');
+  await expect(note.getByRole('button', { name: 'Send to the agent' })).toBeVisible();
+  await expect(note.getByRole('button', { name: 'No result yet' })).toBeDisabled();
 
-  await changes.getByRole('button', { name: 'Copy change set' }).click();
-  await waitForSettled(page);
-  const set = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
-  expect(set).toMatchObject({ version: 4, kind: 'review-change-set', variant: 'field-quest', app: 'Club Web' });
-  expect(set.changes.map((change: { path: string }) => change.path)).toEqual(['/members', '/members/mina-rao', '/members/mina-rao']);
-  expect(set.changes[0]).toMatchObject({
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('review-board:changes') ?? '[]'));
+  expect(stored.map((change: { path: string }) => change.path)).toEqual(['/members', '/members/mina-rao', '/members/mina-rao']);
+  expect(stored[0]).toMatchObject({
     routeId: 'members',
     element: {
       reviewId: 'member-card', reviewKey: 'mina-rao', selector: '[data-review-id="member-card"][data-review-key="mina-rao"]',
+      rule: expect.stringMatching(/^\.[\w-]/),
       source: { component: 'MemberCard', file: null, line: null, instancePath: expect.stringContaining('/MemberCard[mina-rao]') },
     },
     scope: { instances: 'one', media: '' },
     style: { property: 'padding-top', after: '28px' },
   });
-  expect(set.changes[2]).toMatchObject({ style: null, note: 'Move the avatar above the name at phone width.' });
+  expect(stored[2]).toMatchObject({ style: null, note: 'Move the avatar above the name at phone width.' });
 
-  // Each change records the owning instance's state. The exported log entries replay to that state.
-  const state = set.changes[0].element.state;
+  // Each change records the owning instance's state. Its log entries replay to that state.
+  const state = stored[0].element.state;
   expect(state).toMatchObject({
-    component: 'MemberCard', path: set.changes[0].element.source.instancePath, seq: expect.any(Number), session: expect.any(String),
+    component: 'MemberCard', path: stored[0].element.source.instancePath, seq: expect.any(Number), session: expect.any(String),
   });
   expect(state.entries.length).toBeGreaterThan(0);
   const replay = Story.fromLog(MemberCard, state.entries, { path: state.path });
   expect(replay.divergence).toBeUndefined();
   expect(replay.props.member.slug).toBe('mina-rao');
-  expect(set.changes[1].element.state).toMatchObject({ component: 'MemberPage' });
-
-  const received = page.waitForEvent('download');
-  await changes.getByRole('button', { name: 'Download' }).click();
-  const download = await received;
-  expect(download.suggestedFilename()).toMatch(/^field-quest-changes-\d{4}-\d{2}-\d{2}\.json$/);
-  const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
-  expect(exported.changes).toEqual(set.changes);
+  expect(stored[1].element.state).toMatchObject({ component: 'MemberPage' });
 
   // Choosing a change opens its page and selects its element.
-  await changes.getByRole('button', { name: 'member-card (mina-rao)', exact: true }).click();
+  await (await edits(page, 'Field Quest')).getByRole('button', { name: 'member-card (mina-rao)', exact: true }).click();
   await expect(page).toHaveURL(/path=%2Fmembers&|path=%2Fmembers$/);
   await expect(page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: 'member-card (mina-rao)' })).toHaveAttribute('aria-current', 'true');
   await expect(page.getByRole('textbox', { name: 'Padding top', exact: true })).toHaveValue('28px');
@@ -380,135 +377,83 @@ function queueCli<T>(baseURL: string, type: Operation['type'], input?: unknown, 
   return JSON.parse(expectedExit ? result.stderr : result.stdout);
 }
 
-/** The queued requests, newest first. */
-const queued = (base: string) => queueCli<QueueView>(base, 'history').requests.filter(request => request.status === 'queued');
+const status = (page: Page) => page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status');
 
-/**
- * Sends the waiting requests to the agent, then withdraws the agent batch that holds the request. The test queue
- * gives out no worktrees, so no agent can claim the batch.
- */
-async function sendAndWithdraw(base: string, request: RequestRecord) {
-  await sendQueueOperation(base, { type: 'dispatch' });
-  const batch = queueCli<QueueView>(base, 'history').batches.find(batch => batch.kind === 'agent' &&
-    batch.input.requests.some(ref => ref.id === request.id && ref.revision === request.revision))!;
-  await sendQueueOperation(base, { type: 'withdrawBatch', ref: { id: batch.id, revision: batch.revision } });
+/** Saves a note on the selection and returns its row, which waits for Send. */
+async function noteRow(page: Page, label: string, note: string) {
+  await page.getByLabel('Note').fill(note);
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await waitForSettled(page);
+  const row = page.getByRole('group', { name: label }).filter({ hasText: note });
+  await expect(row).toContainText('not sent');
+  return row;
 }
 
-/** Opens History and the request with the text, inside its withdrawn batch. */
+async function openRow(row: ReturnType<Page['getByRole']>) {
+  const details = row.locator('details').first();
+  if (!await details.evaluate(element => element.hasAttribute('open'))) await details.locator('summary').first().click();
+}
+
+/** Opens History and the request with the text. */
 async function historyRequest(page: Page, text: string) {
-  const history = page.getByRole('region', { name: 'Request history' });
+  const history = page.getByRole('region', { name: 'History' });
   const summary = history.locator('details').first();
   if (!await summary.evaluate(element => element.hasAttribute('open'))) await summary.locator('summary').first().click();
-  const batch = history.locator('details.batch').filter({ hasText: text }).last();
-  await batch.locator('summary').first().click();
-  const request = batch.locator('details.request').filter({ hasText: text });
+  const request = history.locator('details.request:not(.batch)').filter({ hasText: text }).last();
   await request.locator('summary').click();
   return request;
 }
 
 const fieldDirectory = '/club-web/?variant=field-quest#/members';
-const draftGroup = 'Field Quest changes';
-const fieldRequests = 'Field Quest requests';
 
-async function phoneDraft(page: Page, value: string) {
+test('Send gives a note to the agent as its own batch; Withdraw moves it to History; Edit and resubmit brings it back', async ({ page, baseURL }) => {
+  const base = baseURL!;
+  await page.goto(board + '&path=/members');
   await selectCard(page, 'Field Quest');
   await page.getByLabel('Widths').selectOption({ label: 'Phone (≤ 480 px)' });
-  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill(value);
+  const note = 'Give the card more room at phone width.';
+  const row = await noteRow(page, 'member-card (mina-rao)', note);
+  await expect(row.getByRole('button', { name: 'No result yet' })).toBeDisabled();
+
+  await row.getByRole('button', { name: 'Send to the agent' }).click();
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: draftGroup })).toContainText(value);
-}
-
-async function submitDraft(page: Page, revision: number) {
-  const group = page.getByRole('region', { name: draftGroup });
-  if (!await group.locator('details').evaluate(element => element.hasAttribute('open'))) await group.locator('summary').click();
-  await page.getByRole('region', { name: draftGroup }).getByRole('button', { name: 'Submit change set' }).click();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
-    .toHaveText((revision > 1 ? `Request updated to revision ${revision}.` : 'Request submitted.') + ' See Requests below.');
-  await expect(page.getByRole('region', { name: fieldRequests })).toContainText('queued');
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-}
-
-async function openRequest(page: Page, text: string) {
-  const request = page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: text });
-  await expect(request).toHaveCount(1);
-  if (!await request.evaluate(element => element.hasAttribute('open'))) await request.locator('summary').click();
-  return request;
-}
-
-async function expectInHistory(page: Page, text: string, status: string) {
-  await expect(page.getByRole('region', { name: fieldRequests }).locator('details.request').filter({ hasText: text })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Request history' }).locator('details.request').filter({ hasText: text })).toContainText(status);
-}
-
-function trialCss(value: string) {
-  return `@media (max-width: 480px) {
-    .field-quest .member-card:has(a[href$="/mina-rao"]) { padding-top: ${value}; }
-  }`;
-}
-
-async function readTarget(page: Page, change: RequestRecord['submission']['changes'][number]) {
-  const target = page.locator(change.element.selector);
-  await expect(target).toHaveCount(1);
-  return target.evaluate((node, property) => {
-    const bridge = window.workspaceBridge;
-    return {
-      owner: bridge?.ownerAt(bridge.root, node)?.path,
-      computed: getComputedStyle(node).getPropertyValue(property),
-      drafts: Boolean(document.getElementById('review-draft')),
-    };
-  }, change.style!.property);
-}
-
-test('a revised phone draft replaces its queued request, and Send to agent puts it into an agent batch', async ({ page, baseURL }) => {
-  const base = baseURL!;
-  const desired = '29px';
-  await page.goto(board + '&path=/members');
-  await phoneDraft(page, '27px');
-  await submitDraft(page, 1);
-  // The frame keeps showing the submitted draft until its request closes.
-  expect(await style(frame(page, 'Field Quest'), mina, 'padding-top')).toBe('27px');
-  const [first] = queued(base);
-  expect(first.submission.changes).toHaveLength(1);
-  expect(first.submission.changes[0]).toMatchObject({
+  await expect(status(page)).toHaveText('Sent to the agent.');
+  await expect(row).toContainText('waiting for the agent');
+  await expect(row.getByRole('button', { name: 'Waiting for the agent' })).toHaveAttribute('data-state', 'processing');
+  const view = queueCli<QueueView>(base, 'history');
+  const [batch] = view.batches;
+  expect(batch).toMatchObject({ kind: 'agent', status: 'queued', scope: 'variant/club-web/field-quest', input: { kind: 'note', variants: ['field-quest'] } });
+  const request = view.requests.find(record => batch.kind === 'agent' && record.id === batch.input.requests[0].id)!;
+  expect(request.submission.changes[0]).toMatchObject({
     url: fieldDirectory, theme: 'light', routeId: 'members', viewport: { width: 390, height: 844 },
-    scope: { instances: 'one', media: '(max-width: 480px)' },
-    element: { reviewKey: 'mina-rao', state: null },
+    scope: { instances: 'one', media: '(max-width: 480px)' }, element: { reviewKey: 'mina-rao', state: null }, note,
   });
-  expect(queueCli<RequestRecord>(base, 'submit', { submission: first.submission })).toEqual(first);
-
-  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill(desired);
-  await waitForSettled(page);
-  await submitDraft(page, 2);
-  const [current] = queued(base);
-  expect(current).toMatchObject({ id: first.id, revision: 2 });
-  expect(current.submission.changes[0].style?.after).toBe(desired);
-
-  // Send to agent makes a style batch for the Field Quest variant. The draft stays out of Changes.
-  await page.getByRole('button', { name: 'Send to agent' }).click();
-  await waitForSettled(page);
-  const batch = page.getByRole('region', { name: 'Batches' }).locator('details.batch').filter({ hasText: desired });
-  await expect(batch).toContainText('Style · 1 request · queued');
-  await batch.locator('summary').first().click();
-  await expect(batch).toContainText('variant/club-web/field-quest');
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
+  expect(queueCli<RequestRecord>(base, 'submit', { submission: request.submission })).toEqual(request);
   // The test queue gives out no worktrees.
-  const [queuedBatch] = queueCli<{ batch: { id: string; revision: number } }[]>(base, 'list');
-  expect(queueCli<{ error: string }>(base, 'claimBatch', { ref: { id: queuedBatch.batch.id, revision: queuedBatch.batch.revision }, worker: 'test' }, 1).error)
-    .toContain('does not give out worktrees');
+  const ref = { id: batch.id, revision: batch.revision };
+  expect(queueCli<{ error: string }>(base, 'claimBatch', { ref, worker: 'test' }, 1).error).toContain('does not give out worktrees');
 
-  // Withdraw closes the batch. Edit and resubmit brings the draft back.
-  await batch.getByRole('button', { name: 'Withdraw' }).click();
+  // Withdraw closes the batch. The note does not come back to Changes, also after a reload.
+  await row.getByRole('button', { name: 'Withdraw' }).click();
   await waitForSettled(page);
-  const request = await historyRequest(page, desired);
-  await expect(request).toContainText('withdrawn');
-  await request.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await expect(page.getByRole('group', { name: 'member-card (mina-rao)' })).toHaveCount(0);
+  await page.reload();
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: draftGroup })).toContainText(desired);
-  await submitDraft(page, 3);
+  await expect(page.getByRole('group', { name: 'member-card (mina-rao)' })).toHaveCount(0);
+  const item = await historyRequest(page, note);
+  await expect(item).toContainText('withdrawn');
+  await item.getByRole('button', { name: 'Edit and resubmit' }).click();
+  await waitForSettled(page);
+  const again = page.getByRole('group', { name: 'member-card (mina-rao)' });
+  await expect(again).toContainText('not sent');
+  await again.getByRole('button', { name: 'Send to the agent' }).click();
+  await waitForSettled(page);
+  expect(queueCli<QueueView>(base, 'history').requests.find(record => record.id === request.id)?.revision).toBe(2);
+  const [next] = queueCli<{ batch: { id: string; revision: number } }[]>(base, 'list');
+  await sendQueueOperation(base, { type: 'withdrawBatch', ref: { id: next.batch.id, revision: next.batch.revision } });
 });
 
-test('both Field Quest trail links can be selected and submitted as one scope', async ({ page, context, baseURL }) => {
+test('both Field Quest trail links can be selected and sent as one scope', async ({ page, context, baseURL }) => {
   await page.goto(board);
   const fieldQuest = frame(page, 'Field Quest');
   const trails = fieldQuest.locator('.quest-trails > a');
@@ -529,72 +474,52 @@ test('both Field Quest trail links can be selected and submitted as one scope', 
   await expect(frame(page, 'Pocket Atlas').locator('[data-review-selected]')).toHaveCount(0);
 
   const note = 'Place the icon and heading on the same line in both links.';
-  await page.getByLabel('Note').fill(note);
-  await page.getByRole('button', { name: 'Save note' }).click();
+  const row = await noteRow(page, 'trail-link (members)', note);
+  await row.getByRole('button', { name: 'Send to the agent' }).click();
   await waitForSettled(page);
-  await submitDraft(page, 1);
-  const history = await openRequest(page, note);
-  await expect(history).toContainText('trail-link (members) · queued');
-  await expect(history.getByRole('listitem').filter({ hasText: note })).toContainText('every trail-link');
-  const request = queued(baseURL!).find(record => record.submission.changes.some(change => change.note === note));
+  await openRow(row);
+  await expect(row.getByRole('listitem').filter({ hasText: note })).toContainText('every trail-link');
+  const request = queueCli<QueueView>(baseURL!, 'history').requests.find(record => record.submission.changes.some(change => change.note === note));
   expect(request?.submission.changes).toEqual([expect.objectContaining({
     variant: 'field-quest',
     note,
     scope: { instances: 'all', media: '', interaction: 'base' },
-    element: expect.objectContaining({ selector: '[data-review-id="trail-link"]' }),
+    element: expect.objectContaining({ selector: '[data-review-id="trail-link"]', rule: '.quest-home a' }),
   })]);
 
   const change = request!.submission.changes[0];
   const preview = await context.newPage();
   await preview.goto(change.url);
   await waitForSettled(preview);
-  await expect(preview.locator(change.element.selector)).toHaveText([
-    /Read the book/, /Find members/,
-  ]);
+  await expect(preview.locator(change.element.selector)).toHaveText([/Read the book/, /Find members/]);
+  await expect(preview.locator('.field-quest ' + change.element.rule)).toHaveCount(2);
   await preview.close();
+  for (const listed of queueCli<{ batch: { id: string; revision: number } }[]>(baseURL!, 'list')) {
+    await sendQueueOperation(baseURL!, { type: 'withdrawBatch', ref: { id: listed.batch.id, revision: listed.batch.revision } });
+  }
 });
 
-test('Submit all sends one request per variant and empties Changes', async ({ page, baseURL }) => {
+test('each note is its own row, and Send sends only that note', async ({ page, baseURL }) => {
   await page.goto(board + '&path=/members');
-  const notes = { 'Field Quest': 'Batch note for Field Quest.', 'Pocket Atlas': 'Batch note for Pocket Atlas.' };
+  const notes = { 'Field Quest': 'A note for Field Quest.', 'Pocket Atlas': 'A note for Pocket Atlas.' };
+  const rows = [];
   for (const [variant, note] of Object.entries(notes)) {
     await selectCard(page, variant);
-    await page.getByLabel('Note').fill(note);
-    await page.getByRole('button', { name: 'Save note' }).click();
-    await waitForSettled(page);
+    rows.push(await noteRow(page, 'member-card (mina-rao)', note));
   }
-  await page.getByRole('button', { name: 'Submit all (2 variants)' }).click();
+  await rows[0].getByRole('button', { name: 'Send to the agent' }).click();
   await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
-    .toHaveText('2 requests submitted. See Requests below.');
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toBeHidden();
-  await expect(page.getByRole('region', { name: fieldRequests })).toContainText(notes['Field Quest']);
-  await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText(notes['Pocket Atlas']);
-  const sent = queued(baseURL!).filter(request =>
+  await expect(rows[0]).toContainText('waiting for the agent');
+  await expect(rows[1]).toContainText('not sent');
+  const sent = queueCli<QueueView>(baseURL!, 'history').requests.filter(request =>
     Object.values(notes).includes(request.submission.changes[0].note ?? ''));
-  expect(sent.map(request => request.submission.variant).sort()).toEqual(['field-quest', 'pocket-atlas']);
+  expect(sent.map(request => request.submission.variant)).toEqual(['field-quest']);
+  for (const listed of queueCli<{ batch: { id: string; revision: number } }[]>(baseURL!, 'list')) {
+    await sendQueueOperation(baseURL!, { type: 'withdrawBatch', ref: { id: listed.batch.id, revision: listed.batch.revision } });
+  }
 });
 
-test('a queued request can be withdrawn to History without returning to Changes', async ({ page }) => {
-  await page.goto(board + '&path=/members');
-  await selectCard(page, 'Field Quest');
-  const note = 'How should the inspector show hover state?';
-  await page.getByLabel('Note').fill(note);
-  await page.getByRole('button', { name: 'Save note' }).click();
-  await waitForSettled(page);
-  await submitDraft(page, 1);
-  const opened = await openRequest(page, note);
-  await opened.getByRole('button', { name: 'Withdraw' }).click();
-  await waitForSettled(page);
-  await expectInHistory(page, note, 'withdrawn');
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-  await page.reload();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: draftGroup })).toBeHidden();
-});
-
-test('Base and Hover drafts of one property stay separate, go into one request, and reopen in their state', async ({ page, baseURL }) => {
+test('Base and Hover drafts of one property stay separate edits and reopen in their state', async ({ page }) => {
   const layered = board + '&inspector=layered&layer=6';
   await page.goto(layered);
   const atlas = frame(page, 'Pocket Atlas');
@@ -602,11 +527,12 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
   const background = () => button.evaluate(node => getComputedStyle(node).backgroundColor);
   const realHover = () => button.evaluate(node => node.matches(':hover'));
   // Turn off transitions in the preview, so each value is final when the test reads it.
-  await atlas.locator('body').evaluate(body => {
-    const still = body.ownerDocument.createElement('style');
-    still.textContent = '*, *::before, *::after { transition: none !important; }';
-    body.ownerDocument.head.append(still);
+  const still = () => atlas.locator('body').evaluate(body => {
+    const sheet = body.ownerDocument.createElement('style');
+    sheet.textContent = '*, *::before, *::after { transition: none !important; }';
+    body.ownerDocument.head.append(sheet);
   });
+  await still();
   await button.hover();
   const hovered = await background();
   expect(hovered).not.toBe('rgba(0, 0, 0, 0)');
@@ -638,48 +564,37 @@ test('Base and Hover drafts of one property stay separate, go into one request, 
   await waitForSettled(page);
   await expect.poll(background).toBe('rgb(255, 255, 255)');
 
-  const drafts = page.getByRole('region', { name: 'Pocket Atlas changes' });
+  const drafts = await edits(page, 'Pocket Atlas');
   await expect(drafts.locator('li')).toHaveCount(2);
   await expect(drafts.locator('li').filter({ hasText: 'hover' })).toContainText('#ff0000');
   await button.hover();
   await expect.poll(background).toBe('rgb(255, 0, 0)');
   await page.mouse.move(0, 0);
   await expect.poll(background).toBe('rgb(255, 255, 255)');
-
-  await drafts.locator('summary').click();
-  await drafts.getByRole('button', { name: 'Submit change set' }).click();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText('queued');
-  const request = queued(baseURL!).find(record => record.submission.variant === 'pocket-atlas')!;
-  const recorded = Object.fromEntries(request.submission.changes.map(change => [change.scope.interaction, change.style]));
-  expect(recorded).toEqual({
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('review-board:changes')!));
+  expect(Object.fromEntries(stored.map((change: { scope: { interaction: string }; style: unknown }) => [change.scope.interaction, change.style]))).toEqual({
     base: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after: '#ffffff' },
     hover: { property: 'background-color', before: hovered, after: '#ff0000' },
   });
-  await sendAndWithdraw(baseURL!, request);
 
-  // A new board session has no local drafts. Edit and resubmit brings both changes back with their states.
-  await page.evaluate(() => localStorage.clear());
+  // After a reload, each edit reopens in its state.
   await page.reload();
   await waitForSettled(page);
-  await expect(drafts).toBeHidden();
-  await (await historyRequest(page, '#ff0000')).getByRole('button', { name: 'Edit and resubmit' }).click();
-  await waitForSettled(page);
-  await expect(drafts.locator('li')).toHaveCount(2);
-  if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
-  await drafts.locator('li').filter({ hasText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
+  await still();
+  const reopened = await edits(page, 'Pocket Atlas');
+  await reopened.locator('li').filter({ hasText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
   await waitForSettled(page);
   await expect(states.getByRole('button', { name: 'Hover' })).toHaveAttribute('aria-pressed', 'true');
   await expect(fill.getByLabel('Fill color')).toHaveValue('#ff0000');
   await expect.poll(background).toBe('rgb(255, 0, 0)');
-  await drafts.locator('li').filter({ hasNotText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
+  await reopened.locator('li').filter({ hasNotText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
   await waitForSettled(page);
   await expect(states.getByRole('button', { name: 'Base' })).toHaveAttribute('aria-pressed', 'true');
   await expect(fill.getByLabel('Fill color')).toHaveValue('#ffffff');
   await expect.poll(background).toBe('rgb(255, 255, 255)');
 });
 
-test('an element in the Archive tab records its declared state, reopens it, and reports a missing tab', async ({ page, baseURL }) => {
+test('an element in the Archive tab records its declared state, reopens it, and reports a missing tab', async ({ page }) => {
   await page.goto(board + '&path=/live&inspector=layered&layer=6');
   const atlas = frame(page, 'Pocket Atlas');
   const tabs = atlas.getByRole('tablist', { name: defaultCopy.liveTabsLabel });
@@ -722,31 +637,20 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await waitForSettled(page);
   const color = () => archiveHeading.evaluate(node => getComputedStyle(node).color);
   await expect.poll(color).toBe('rgb(255, 0, 0)');
-  const drafts = page.getByRole('region', { name: 'Pocket Atlas changes' });
+  const drafts = await edits(page, 'Pocket Atlas');
   await expect(drafts.locator('li')).toHaveCount(1);
   await expect(drafts.locator('li')).toContainText('Archive tab');
 
-  await drafts.locator('summary').click();
-  await drafts.getByRole('button', { name: 'Submit change set' }).click();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Pocket Atlas requests' })).toContainText('queued');
-  const request = queued(baseURL!).find(record => record.submission.variant === 'pocket-atlas')!;
-  expect(request.submission.changes[0].action).toEqual(programActions[2]);
-  await sendAndWithdraw(baseURL!, request);
-
   // A new board session starts on the Live tab. Opening the change opens Archive before it selects the heading.
-  await page.evaluate(() => localStorage.clear());
   await page.reload();
   await waitForSettled(page);
   await expect(tabs.getByRole('tab', { name: tabName('live') })).toHaveAttribute('aria-selected', 'true');
-  await (await historyRequest(page, 'Archive tab')).getByRole('button', { name: 'Edit and resubmit' }).click();
-  await waitForSettled(page);
-  if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
-  await drafts.locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
+  await (await edits(page, 'Pocket Atlas')).locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
   await waitForSettled(page);
   await expect(tabs.getByRole('tab', { name: tabName('archive') })).toHaveAttribute('aria-selected', 'true');
   await expect(shownIn).toHaveText('Shows in Archive tab');
   await expect.poll(color).toBe('rgb(255, 0, 0)');
+  expect((await page.evaluate(() => JSON.parse(localStorage.getItem('review-board:changes')!)))[0].action).toEqual(programActions[2]);
 
   // A change whose declared state is gone fails with a message instead of selecting a hidden element.
   await page.evaluate(() => {
@@ -756,8 +660,7 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   });
   await page.reload();
   await waitForSettled(page);
-  if (!await drafts.locator('details').evaluate(element => element.hasAttribute('open'))) await drafts.locator('summary').click();
-  await drafts.locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
+  await (await edits(page, 'Pocket Atlas')).locator('li').getByRole('button', { name: 'main › h2', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
     .toHaveText('The Gone tab of this change could not be opened. The page may have changed.', { timeout: 10_000 });
   await expect(shownIn).toHaveCount(0);
@@ -773,9 +676,8 @@ test('an agent can repeat a declared state step on the plain preview with access
   await expect(page.getByRole('tabpanel', { name: step.tab }).getByRole('heading', { level: 2 }).first()).toBeVisible();
 });
 
-test('Request change saves the note and requests every change to the selected element in one step', async ({ page, baseURL }) => {
+test('Request change saves the note and sends it at once; value edits stay in Edits', async ({ page, baseURL }) => {
   await page.goto(board + '&path=/members');
-  // A change to another element stays a draft.
   await selectCard(page, 'Field Quest', luca);
   await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('31px');
   await waitForSettled(page);
@@ -786,24 +688,15 @@ test('Request change saves the note and requests every change to the selected el
   await page.getByLabel('Note').fill(note);
   await page.getByRole('button', { name: 'Request change' }).click();
   await waitForSettled(page);
-  // One request per kind: the style value goes to the quick procedure, the note to the full one.
-  await expect(page.getByRole('region', { name: 'Changes', exact: true }).getByRole('status'))
-    .toHaveText('2 requests submitted. See Requests below.');
-  const requests = queued(baseURL!).slice(0, 2);
-  expect(requests.map(record => record.submission.changes.map(change => change.note ?? change.style?.after))).toEqual(
-    expect.arrayContaining([['33px'], [note]]));
-  await expect(page.getByRole('region', { name: draftGroup }).locator('li')).toHaveCount(1);
-  await expect(page.getByRole('region', { name: draftGroup })).toContainText('31px');
-
-  // The request waits until the reviewer sends the waiting requests to the agent as one batch.
-  const send = page.getByRole('button', { name: 'Send to agent' });
-  await send.click();
-  await waitForSettled(page);
-  await expect(page.getByRole('region', { name: 'Requests' }).getByText(/^Sent \d+ requests? to the agent as \d+ batch(es)?\.$/)).toBeVisible();
-  await expect(send).toHaveCount(0);
-  for (const batch of queueCli<{ batch: { id: string; revision: number } }[]>(baseURL!, 'list')) {
-    await sendQueueOperation(baseURL!, { type: 'withdrawBatch', ref: { id: batch.batch.id, revision: batch.batch.revision } });
-  }
+  await expect(status(page)).toHaveText('Sent to the agent.');
+  const listed = queueCli<{ batch: { id: string; revision: number; input: { kind: string } }; requests: RequestRecord[] }[]>(baseURL!, 'list');
+  expect(listed.map(entry => [entry.batch.input.kind, entry.requests[0].submission.changes[0].note])).toEqual([['note', note]]);
+  await expect(page.getByRole('group', { name: 'member-card (mina-rao)' })).toContainText('waiting for the agent');
+  const drafts = await edits(page, 'Field Quest');
+  await expect(drafts.locator('li')).toHaveCount(2);
+  await expect(drafts).toContainText('31px');
+  await expect(drafts).toContainText('33px');
+  for (const entry of listed) await sendQueueOperation(baseURL!, { type: 'withdrawBatch', ref: { id: entry.batch.id, revision: entry.batch.revision } });
 });
 
 test('the Text field drafts one change per selected variant, and Changes shows how the source changes', async ({ page }) => {
@@ -835,18 +728,18 @@ test('the Text field drafts one change per selected variant, and Changes shows h
   await waitForSettled(page);
   await expect(details(atlas)).toHaveText(draft);
 
-  // Changes asks the queue where the text is. A template string can only be requested.
+  // Changes asks the queue where the text is. A template string can only be requested: the text gets an agent row.
   const group = changes.getByRole('group', { name: `Text ${source.atlas}` });
   await expect(group).toContainText('Needs an agent');
   await expect(group).toContainText('not a string literal');
-  await expect(group.getByRole('button', { name: 'Request change' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Send to the agent' })).toBeVisible();
 
   // All variants selects the matching element in the other preview, and it gets the same draft.
   await inspector.getByRole('button', { name: 'All variants' }).click();
   await waitForSettled(page);
   await expect(page.locator('figcaption').filter({ hasText: 'Field Quest' })).toContainText('selected');
   await expect(details(quest)).toHaveText(draft);
-  await expect(changes.getByRole('group', { name: `Text ${source.atlas}` })).toContainText('Field Quest and Pocket Atlas');
+  await expect(changes.getByRole('group', { name: `Text ${source.atlas}` }).first()).toContainText('Field Quest and Pocket Atlas');
 
   // Turning drafts off shows the source text.
   await page.getByLabel('Show changes in previews').uncheck();
@@ -875,22 +768,28 @@ test('All variants finds the same text in a variant with another structure, and 
   await inspector.getByRole('textbox', { name: 'Text' }).fill(`${intro} Today.`);
   await waitForSettled(page);
   await expect(room.locator('[data-review-selected]')).toHaveText(`${intro} Today.`);
-  const group = changes.getByRole('group', { name: `Text ${intro}` });
+  await edits(page, 'Field Quest');
+  const group = changes.getByRole('group', { name: 'Edits' }).getByRole('group', { name: `Text ${intro}` });
   await expect(group).toContainText('Saves to src/data/fixtures/book.json. Changes Field Quest, Pocket Atlas, and Reading Room.');
-  // The test queue checks the edit and stops before it makes a batch.
-  await group.getByRole('button', { name: 'Save text' }).click();
+  // The test queue stops before it saves.
+  await changes.getByRole('button', { name: 'Save edits' }).click();
   await waitForSettled(page);
-  await expect(changes.getByRole('status')).toHaveText('The test queue does not make batches.');
+  await expect(status(page)).toHaveText('The test queue does not save edits.');
 
   // One variant only: the shared file would also change the others, so an agent is the default.
   await group.getByRole('button', { name: `Remove text change ${intro}` }).click();
   await inspector.getByRole('button', { name: 'This variant' }).click();
   await inspector.getByRole('textbox', { name: 'Text' }).fill(`${intro} Now.`);
   await waitForSettled(page);
-  await expect(group).toContainText('Needs an agent');
-  await group.getByRole('button', { name: /^Edit the shared file instead \(also changes Pocket Atlas and Reading Room\)$/ }).click();
-  await expect(group).toContainText('Also changes Pocket Atlas and Reading Room.');
-  await expect(group.getByRole('button', { name: 'Save text' })).toBeVisible();
+  const row = changes.getByRole('group', { name: `Text ${intro}` }).first();
+  await expect(row).toContainText('Needs an agent');
+  await openRow(row);
+  await row.getByRole('button', { name: /^Edit the shared file instead \(also changes Pocket Atlas and Reading Room\)$/ }).click();
+  await waitForSettled(page);
+  await edits(page, 'Field Quest');
+  const saved = changes.getByRole('group', { name: 'Edits' }).getByRole('group', { name: `Text ${intro}` });
+  await expect(saved).toContainText('Also changes Pocket Atlas and Reading Room.');
+  await expect(changes.getByRole('button', { name: 'Save edits' })).toBeVisible();
 });
 
 test('All variants shows some variants after a click in one other preview, and a second click selects all', async ({ page }) => {

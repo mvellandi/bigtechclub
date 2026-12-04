@@ -77,7 +77,8 @@ export const Board = Schema.Struct({
   status: Schema.String,
   queue: Schema.NullOr(QueueView),
   queueBusy: Schema.Boolean,
-  queueStatus: Schema.String,
+  /** Save on the Edits row runs: the queue writes and checks the edits. */
+  saving: Schema.Boolean,
   /**
    * The batch whose candidate the frames show next to the accepted base, in one variant, with drafts off.
    * `path` is where the board's server serves the candidate. It is null while the candidate preview starts.

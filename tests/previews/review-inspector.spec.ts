@@ -7,6 +7,13 @@ function frame(page: Page, variant: string) {
   return page.frameLocator(`iframe[title="${variant} at 390 px"]`);
 }
 
+/** Opens the Edits row and returns one variant's edits in it. */
+async function edits(page: Page, variant: string) {
+  const row = page.getByRole('group', { name: 'Edits' });
+  if (!await row.locator('details').first().evaluate(element => element.hasAttribute('open'))) await row.locator('summary').first().click();
+  return row.getByRole('region', { name: `${variant} edits` });
+}
+
 const trails = (page: Page) => frame(page, 'Field Quest').locator('.quest-trails > a');
 
 async function selectMembersTrail(page: Page, part: 'link' | 'heading' = 'link') {
@@ -87,7 +94,7 @@ test('icon controls lay out both Field Quest trail links and show mixed values',
   await inspector.getByRole('button', { name: 'Reset layout' }).click();
   await waitForSettled(page);
   await expect.poll(() => computed(page, 'display')).toEqual(['grid', 'grid']);
-  const changes = page.getByRole('region', { name: 'Field Quest changes' });
+  const changes = await edits(page, 'Field Quest');
   await expect(changes).toContainText('background-color');
   await expect(changes).not.toContainText('flex-direction');
 });
@@ -177,7 +184,7 @@ test('Focus shows the keyboard focus ring, without the selection outline, and ed
   await focusRing.getByLabel('Focus ring color').fill('#00ff00');
   await waitForSettled(page);
   await expect.poll(ring).toBe('solid 2px rgb(0, 255, 0)');
-  await expect(page.getByRole('region', { name: 'Pocket Atlas changes' })).toContainText('focus');
+  await expect(await edits(page, 'Pocket Atlas')).toContainText('focus');
 
   await states.getByRole('button', { name: 'Base' }).click();
   await waitForSettled(page);

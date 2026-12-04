@@ -123,6 +123,9 @@ export function reviewQueuePlugin(root: string): Plugin {
           claim: async () => {
             throw new QueueError('The test queue does not give out worktrees.', 409);
           },
+          saveEdits: async () => {
+            throw new QueueError('The test queue does not save edits.', 409);
+          },
         } : engine,
         changed: () => server.ws.send({ type: 'custom', event: queueChangedEvent }),
         loadPreviewValidator: async () => {

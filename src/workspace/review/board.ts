@@ -11,9 +11,10 @@ import {
   type Selected,
 } from './board-state';
 import {
-  Change, changeKey, changesCss, createChangeSet, loadChanges, saveChanges, textDrafts, textGroups, textScope, upsertChange,
+  Change, changeKey, changesCss, loadChanges, saveChanges, textDrafts, textGroups, textScope, upsertChange,
 } from './change-set';
 import { changesView } from './changes-view';
+import { editInput } from './edits';
 import { iconChoices, tip } from './controls/controls';
 import { inspector } from './inspector';
 import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
@@ -76,10 +77,10 @@ function submissionOf(model: Board, entries: readonly Change[]) {
   return { status: sets.length > 1 ? 'Submitting requests…' : 'Submitting request…', sets };
 }
 
-/** The unsubmitted style and note changes to the selected elements, in any scope. Text drafts are saved from Changes. */
+/** The unsent notes to the selected elements, in any scope. Style and text drafts are edits: Save writes them. */
 function elementDrafts(model: Board) {
   const targets = targetsOf(model);
-  return unsubmitted(model.changes, model.queue).filter(change => !change.text && change.app === model.app && targets.some(({ variant, identity }) =>
+  return unsubmitted(model.changes, model.queue).filter(change => changeKind(change) === 'note' && change.app === model.app && targets.some(({ variant, identity }) =>
     change.variant === variant && change.element.anchor === identity.anchor && change.element.path === identity.path
     && (change.scope.instances === 'all' || change.element.reviewKey === identity.reviewKey)));
 }
@@ -100,14 +101,6 @@ function linkedText(before: Board, next: Board) {
 }
 
 const failure = (error: { cause?: unknown }) => error.cause instanceof Error ? error.cause.message : 'The local queue is unavailable.';
-
-const saveText = Command.make('SaveReviewText', { args: { edit: TextEdit } }, ({ edit }) =>
-  Effect.tryPromise(async () => Schema.decodeUnknownSync(BatchRecord)(
-    await sendQueueOperation(window.location.origin, { type: 'saveText', ...edit }),
-  )).pipe(Effect.match({
-    onSuccess: batch => Message.TextSaved({ status: batchStatus(batch) }),
-    onFailure: error => Message.Status({ status: failure(error) }),
-  })));
 
 const planText = Command.make('PlanReviewText', {
   args: { key: Schema.String, app: Schema.String, variants: Schema.NonEmptyArray(Schema.String), before: Schema.String },
@@ -164,36 +157,6 @@ function withPlans(model: Board) {
   return { model: { ...model, textPlans }, commands };
 }
 
-const confirmRemove = Command.make('ConfirmRemoveReviewChanges', {
-  args: { app: Schema.String, variant: Schema.String, name: Schema.String },
-}, ({ app, variant, name }) => Effect.sync(() =>
-  window.confirm(`Remove all ${name} changes? This cannot be undone.`)
-    ? Message.RemovedVariant({ app, variant })
-    : Component.noop,
-));
-
-const entryArgs = { entries: Schema.Array(Change) };
-const copy = Command.make('CopyReviewChangeSet', { args: entryArgs }, ({ entries }) =>
-  Effect.tryPromise(() => navigator.clipboard.writeText(JSON.stringify(createChangeSet(entries), null, 2))).pipe(
-    Effect.match({
-      onSuccess: () => Message.Status({ status: `${entries[0].variantName} change set copied. Paste it into your coding agent.` }),
-      onFailure: () => Message.Status({ status: 'The clipboard is unavailable. Download the change set instead.' }),
-    }),
-  ),
-);
-
-const download = Command.make('DownloadReviewChangeSet', { args: entryArgs }, ({ entries }) =>
-  Effect.sync(() => {
-    const blob = new Blob([JSON.stringify(createChangeSet(entries), null, 2)], { type: 'application/json' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${entries[0].variant}-changes-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-    return Component.noop;
-  }),
-);
-
 const measure = Mount.makeStream('MeasureReviewFrames', {}, (node: HTMLDivElement) =>
   Stream.callback<number>(queue => Effect.acquireRelease(
     Effect.sync(() => {
@@ -214,13 +177,13 @@ function updateLocation(model: Board) {
 }
 
 function newChange(model: Board, target: Selected, change: Partial<Pick<Change, 'style' | 'text' | 'note'>>): Change {
-  const { identity, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant, action } = target;
+  const { identity, rules, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant, action } = target;
   return {
     id: '', updatedAt: '', app: model.app, variant,
     variantName: appFor(model.app).groups.find(group => group.id === variant)?.name ?? variant,
     routeId, path, url, scenario, viewport, theme,
     ...(sourceCommit ? { sourceCommit } : {}),
-    element: { ...identity, selector: selectorFor(identity, model.scope.instances), text, source, state },
+    element: { ...identity, selector: selectorFor(identity, model.scope.instances), rule: rules[model.scope.instances], text, source, state },
     scope: change.text ? textScope(model.scope) : model.scope,
     action,
     style: null, text: null, note: null,
@@ -248,7 +211,7 @@ function designSwitch(h: Html.H<Message>, model: Board) {
 type Compare = NonNullable<Board['compare']>;
 
 /**
- * The accepted base and the batch's candidate of one variant, side by side, with drafts off. Each pane has its own
+ * The accepted base and the batch's candidate of one variant, side by side, both with the open edits. Each pane has its own
  * source: the board's dev server, and the candidate's dev server behind `compare.path`. Navigation in either pane
  * moves the board's path, so both panes show the same page.
  */
@@ -257,8 +220,10 @@ function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: 
   const groups = appFor(model.app).groups;
   const group = groups.find(entry => entry.id === compare.variant) ?? groups[0];
   const path = !group.routeAt || group.routeAt(model.path) !== undefined ? model.path : '/';
+  // Both panes show the open edits, so the only difference between them is the agent's change.
   const config = {
-    path, css: '', texts: [], picking: false, link: null, selected: null, selectedAdditional: false, selectedPath: null, forced: null, request: null,
+    path, css: changesCss(model.changes.filter(change => change.app === model.app && change.variant === group.id)),
+    texts: textDrafts(model.changes, model.app, group.id), picking: false, link: null, selected: null, selectedAdditional: false, selectedPath: null, forced: null, request: null,
   };
   const pane = (side: 'base' | 'candidate', label: string, base: string | null, commit: string | null) => {
     const src = base && frameUrl(base, group.entry, model.scenario, path);
@@ -305,7 +270,7 @@ const ReviewBoard = Html.component({
       ...$.props.initial,
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null, linked: [],
       scope: defaultScope, linkAll: false, linkToken: 0, unlinkable: [], textPlans: {}, changes: $.props.changes, showChanges: true, note: '', status: '',
-      columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, queueStatus: '',
+      columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, saving: false,
       compare: null, viewedCommit: $.props.openedCommit,
     };
     const planned = withPlans(initial);
@@ -487,9 +452,13 @@ const ReviewBoard = Html.component({
       const plan = $.model.textPlans[key];
       return plan ? $.evolve({ textPlans: { ...$.model.textPlans, [key]: { ...plan, choice: handling } } }) : $.model;
     },
-    SaveText: ($, { edit }) => $.model.queueBusy ? $.model
-      : $.evolve({ status: 'Saving text…' }).run(saveText.make({ edit })),
-    RequestText: ($, { ids }) => {
+    SaveEdits: ($) => {
+      if ($.model.saving || !$.model.queue) return $.model;
+      const input = editInput($.model);
+      if (typeof input === 'string') return $.evolve({ status: input });
+      return $.evolve({ saving: true, status: '' }).run(QueueCommand.make({ action: { type: 'saveEdits', input } }));
+    },
+    SendDrafts: ($, { ids }) => {
       if ($.model.queueBusy || !$.model.queue) return $.model;
       const entries = $.model.changes.filter(change => ids.includes(change.id));
       const { status, sets } = submissionOf($.model, entries);
@@ -501,8 +470,6 @@ const ReviewBoard = Html.component({
       const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => !ids.includes(change.id)) });
       return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
     },
-    // The draft stays until its batch closes. The queue sync below holds it in the batch.
-    TextSaved: ($, { status }) => $.evolve({ status }).run(QueueCommand.make({ action: { type: 'sync' } })),
     CompareBatch: ($, { ref, candidate, variant }) =>
       $.evolve({ compare: { ref, candidate, variant, path: null, error: null }, picking: false }).run(openCandidate.make({ ref })),
     CompareOpened: ($, { ref, candidate, path }) => {
@@ -523,7 +490,7 @@ const ReviewBoard = Html.component({
     },
     CompareVariantChosen: ($, { variant }) => $.model.compare ? $.evolve({ compare: { ...$.model.compare, variant } }) : $.model,
     CompareClosed: ($) => $.evolve({ compare: null }).run(closeCandidate.make({})),
-    BatchAction: ($, { action, ref, candidate }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+    BatchAction: ($, { action, ref, candidate }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, status: '' })
       .run(QueueCommand.make({ action: { type: `${action}Batch`, ref, candidate } })),
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
     Reveal: ($, { change }) => {
@@ -544,36 +511,16 @@ const ReviewBoard = Html.component({
       const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => change.id !== id) });
       return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
     },
-    RemoveVariant: ($, { variant, name }) => $.run(confirmRemove.make({ app: $.model.app, variant, name })),
-    RemovedVariant: ($, { app, variant }) => {
-      const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => !(change.app === app && change.variant === variant)) });
-      return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
-    },
-    Copy: ($, { entries }) => $.run(copy.make({ entries })),
-    Download: ($, { entries }) => $.run(download.make({ entries })),
-    SubmitChanges: ($, { variant }) => {
-      if ($.model.queueBusy || !$.model.queue) return $.model;
-      const { queue } = $.model;
-      const entries = unsubmitted($.model.changes, queue)
-        .filter(change => !change.text && change.app === $.model.app && (variant === null || change.variant === variant));
-      if (!entries.length) return $.model;
-      const { status, sets } = submissionOf($.model, entries);
-      if (!sets.length) return $.evolve({ status });
-      return $.evolve({ queueBusy: true, status })
-        .run(QueueCommand.make({ action: { type: 'submit', baseCommit: queue.commit, sets } }));
-    },
-    AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+    AuthorizeProposal: ($, { request }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, status: '' })
       .run(QueueCommand.make({ action: { type: 'authorize', request } })),
     QueueChanged: ($) => $.run(QueueCommand.make({ action: { type: 'sync' } })),
-    SendToAgent: ($) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
-      .run(QueueCommand.make({ action: { type: 'dispatch' } })),
     RequestSharedChange: ($, { ref }) => {
       const { queue } = $.model;
       const batch = queue?.batches.find(batch => batch.id === ref.id && batch.revision === ref.revision);
       const request = batch?.kind === 'agent' && queue?.requests.find(request =>
         request.id === batch.input.requests[0].id && request.revision === batch.input.requests[0].revision);
       if ($.model.queueBusy || !queue || !batch || !request) return $.model;
-      return $.evolve({ queueBusy: true, queueStatus: '' }).run(QueueCommand.make({
+      return $.evolve({ queueBusy: true, status: '' }).run(QueueCommand.make({
         action: { type: 'shared', baseCommit: queue.commit, request, reason: batch.reason ?? 'The change needs a shared file.' },
       }));
     },
@@ -582,13 +529,13 @@ const ReviewBoard = Html.component({
       // A new commit can move a text, so the text plans are asked again.
       const textPlans = queue.commit === $.model.queue?.commit ? $.model.textPlans : {};
       const base = { ...$.model, queue, changes: retireClosed($.model.changes, queue), viewedCommit: queue.commit, textPlans };
-      const next = place === 'sync' ? base : { ...base, queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) };
+      const next = place === 'sync' ? base : place === 'save' ? { ...base, saving: false, status } : { ...base, queueBusy: false, status };
       const planned = withPlans(next);
       const compared = keepCompare(planned.model);
       const commands = [...planned.commands, ...compared.commands];
       return commands.length ? $.set(compared.model).run(...commands) : $.set(compared.model);
     },
-    WithdrawRequest: ($, { ref }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, queueStatus: '' })
+    WithdrawRequest: ($, { ref }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, status: '' })
       .run(QueueCommand.make({ action: { type: 'withdraw', ref } })),
     EditRequest: ($, { request }) => $.run(reopenRequest.make({ request })),
     RequestReopened: ($, { changes: reopened }) => {
@@ -598,8 +545,8 @@ const ReviewBoard = Html.component({
       const planned = withPlans({ ...$.model, changes });
       return $.set(planned.model).run(persist.make({ changes, status: 'The request is back in Changes. Edit it, then submit it again.' }), ...planned.commands);
     },
-    QueueFailed: ($, { status, place }) => place === 'sync' ? $.evolve({ queueStatus: status })
-      : $.evolve({ queueBusy: false, ...(place === 'changes' ? { status } : { queueStatus: status }) }),
+    QueueFailed: ($, { status, place }) => place === 'sync' ? $.evolve({ status })
+      : place === 'save' ? $.evolve({ saving: false, status }) : $.evolve({ queueBusy: false, status }),
     Status: ($, { status }) => $.evolve({ status }),
   },
   view: (h, model) => {

@@ -6,7 +6,8 @@
 import { existsSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import * as git from './git-candidates.ts';
-import { QueueError, type AgentWork, type BatchRecord, type TextEdit } from './protocol.ts';
+import { QueueError, appDirectory, type AgentWork, type BatchRecord, type EditInput, type TextEdit } from './protocol.ts';
+import { writeStyles } from './edit-source.ts';
 import type { openQueue } from './store.ts';
 import { scopeOf, type Scope } from './scopes.ts';
 import { planText, saveText, textWrites } from './text-source.ts';
@@ -21,6 +22,15 @@ const textTitle = (edit: TextEdit) => `Review text (${edit.variants.join(', ')},
 
 function message(batch: BatchRecord) {
   if (batch.kind === 'text') return `${textTitle(batch.input)}\n\nJob: ${batch.id} r${batch.revision}\nScope: ${batch.scope}\n`;
+  if (batch.kind === 'edit') {
+    const { variants, styles, texts } = batch.input;
+    const lines = [
+      ...styles.map(style => `- ${style.variant}: ${style.rule} { ${style.property}: ${style.value} }${style.media ? ` at ${style.media}` : ''}`),
+      ...texts.map(text => `- ${text.variants.join(', ')}: "${text.before}" → "${text.after}"`),
+    ];
+    return `Review edits (${variants.join(', ')}): ${styles.length} style, ${texts.length} text\n\n${lines.join('\n')}\n\n` +
+      `Job: ${batch.id} r${batch.revision}\nScope: ${batch.scope}\n`;
+  }
   const { kind, variants, requests } = batch.input;
   const count = `${requests.length} ${requests.length === 1 ? 'request' : 'requests'}`;
   return `Review batch (${kind}, ${batch.scope}): ${count} for ${variants.join(', ')}\n\n` +
@@ -55,15 +65,19 @@ export function batchEngine(options: {
     return result;
   };
 
-  /** The queue as worker: claim, apply the edit at the base in a new worktree, freeze, report. */
+  /** The queue as worker for a text or edit batch: claim, apply at the base in a new worktree, freeze, report. */
   function applyText(batch: BatchRecord) {
     const { batch: claimed, token } = store().batches.claim(batch, 'queue');
-    if (claimed.kind !== 'text') throw new QueueError('Only a text batch is applied by the queue.', 409);
+    if (claimed.kind === 'agent') throw new QueueError('An agent applies an agent batch.', 409);
     const path = join(worktrees, attemptName(claimed));
     git.addWorktree(root, path, claimed.base);
     try {
       try {
-        saveText(path, claimed.input);
+        if (claimed.kind === 'text') saveText(path, claimed.input);
+        else {
+          for (const text of claimed.input.texts) saveText(path, text);
+          writeStyles(path, claimed.input.app, claimed.input.styles);
+        }
       } catch (error) {
         return store().batches.block(claimed, token, error instanceof Error ? error.message : String(error));
       }
@@ -138,6 +152,32 @@ export function batchEngine(options: {
     }
   }
 
+  /** An edit batch needs no Compare: the reviewer saw each value. Apply, then verify and integrate at once. */
+  async function acceptEdits(batch: BatchRecord) {
+    const applied = applyText(batch);
+    if (applied.status !== 'candidate') return applied;
+    store().batches.verify(applied, applied.candidate!, scope(applied.scope).write);
+    return finish(applied);
+  }
+
+  /** The write scope of an edit: each variant directory, and the files that each text edit writes. */
+  function editScope(input: EditInput) {
+    const parts = new Set(input.variants.map(variant => `variant/${appDirectory(input.app)}/${variant}`));
+    for (const text of input.texts) for (const part of textWrites(root, text).scope.split('+')) parts.add(part);
+    return [...parts].sort().join('+');
+  }
+
+  /** Save on the Edits row. A failed, blocked, or stale edit batch of the app is replaced; a running one refuses. */
+  async function saveEdits(input: EditInput) {
+    if (!input.styles.length && !input.texts.length) throw new QueueError('No edits to save.');
+    for (const batch of store().batches.list()) {
+      if (batch.kind !== 'edit' || batch.input.app !== input.app) continue;
+      if (['failed', 'blocked', 'stale'].includes(batch.status)) store().batches.withdraw(batch);
+      else if (!['integrated', 'rejected', 'withdrawn'].includes(batch.status)) throw new QueueError('A save is still running.', 409);
+    }
+    return acceptEdits(store().batches.create({ kind: 'edit', scope: editScope(input), base: git.head(root), input }));
+  }
+
   /** A new revision of the batch on the current main. An agent batch needs every request to be current. */
   function resubmit(ref: Ref) {
     const batch = store().batches.get(ref.id);
@@ -148,6 +188,7 @@ export function batchEngine(options: {
       }
       return queue.batches.resubmit(ref, git.head(root));
     }
+    if (batch?.kind === 'edit') return acceptEdits(store().batches.resubmit(ref, git.head(root)));
     return applyText(store().batches.resubmit(ref, git.head(root)));
   }
 
@@ -208,6 +249,8 @@ export function batchEngine(options: {
       const { scope: name } = textWrites(root, edit);
       return applyText(store().batches.create({ kind: 'text', scope: name, base: git.head(root), input: edit }));
     }),
+    saveEdits: (input: EditInput) => serial(() => saveEdits(input)),
+    assign: (ref: Ref, session: string) => store().batches.assign(ref, session),
     verify: (ref: Ref, candidate: string) => serial(() => {
       const batch = store().batches.get(ref.id);
       if (batch?.status === 'candidate') store().batches.verify(ref, candidate, scope(batch.scope).write);

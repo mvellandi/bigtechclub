@@ -28,22 +28,13 @@ async function readOperation(req: IncomingMessage) {
   return decode(Operation, body);
 }
 
-/** Groups the queued requests into agent batches: one per app, kind, and write scope. */
+/** One agent batch per request: one row on the board, one agent session. */
 function agentGroups(requests: readonly RequestRecord[]) {
-  const groups = new Map<string, { scope: string; input: AgentInput }>();
-  for (const request of requests) {
+  return requests.map(request => {
     const { kind, scope } = requestJob(request.submission);
     const { app, variant } = request.submission;
-    const key = JSON.stringify([app, kind, scope]);
-    const group = groups.get(key);
-    const ref = { id: request.id, revision: request.revision };
-    if (!group) groups.set(key, { scope, input: { app, kind, variants: [variant], requests: [ref] } });
-    else {
-      if (!group.input.variants.includes(variant)) group.input = { ...group.input, variants: [...group.input.variants, variant] };
-      group.input = { ...group.input, requests: [...group.input.requests, ref] };
-    }
-  }
-  return [...groups.values()];
+    return { scope, input: { app, kind, variants: [variant] as [string], requests: [{ id: request.id, revision: request.revision }] as AgentInput["requests"] } };
+  });
 }
 
 export function queueService({
@@ -56,7 +47,7 @@ export function queueService({
   loadPreviewValidator: () => Promise<(app: string, variant: string, url: string) => void>;
   /** Runs text batches: Save text, Verify, Reject. */
   batches: Pick<ReturnType<typeof batchEngine>,
-    'planText' | 'saveText' | 'verify' | 'reject' | 'withdraw' | 'resubmit' | 'claim' | 'report' | 'block' | 'workspace'>;
+    'planText' | 'saveText' | 'saveEdits' | 'assign' | 'verify' | 'reject' | 'withdraw' | 'resubmit' | 'claim' | 'report' | 'block' | 'workspace'>;
   /** Runs the preview of one candidate, or of an agent's worktree while it works, for the board's panes. */
   candidates?: { open: (batch: BatchRecord, workspace?: string | null) => Promise<CandidateView>; close: () => void };
   /** Runs after an operation that changes the queue. */
@@ -128,8 +119,18 @@ export function queueService({
         const { type: _type, ...edit } = operation;
         return batches.saveText(edit);
       }
-      case 'verifyBatch':
-        return batches.verify(operation.ref, operation.candidate);
+      case 'saveEdits':
+        return batches.saveEdits(operation.input);
+      case 'assignBatch':
+        return batches.assign(operation.ref, operation.session);
+      case 'verifyBatch': {
+        const batch = await batches.verify(operation.ref, operation.candidate);
+        if (batch.kind !== 'agent' || batch.status !== 'stale') return batch;
+        // Main changed the same files: the agent applies the request again on the current main.
+        const again = await batches.resubmit(batch);
+        dispatch(1);
+        return again;
+      }
       case 'rejectBatch':
         return batches.reject(operation.ref);
       case 'withdrawBatch':

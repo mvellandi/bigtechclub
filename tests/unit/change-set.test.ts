@@ -7,7 +7,7 @@ const change = (interaction: Change['scope']['interaction'], after: string): Cha
   routeId: 'home', path: '/', url: '/club-web/#/', scenario: null, viewport: { width: 390, height: 844 },
   element: {
     reviewId: null, reviewKey: null, anchor: 'main', path: 'div > a.button', label: 'main › a.button',
-    selector: 'main > div > a.button', text: 'Explore the landscape', source: null, state: null,
+    selector: 'main > div > a.button', rule: '.hero a.button', text: 'Explore the landscape', source: null, state: null,
   },
   scope: { instances: 'one', media: '', interaction }, action: null,
   style: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after }, text: null, note: null,

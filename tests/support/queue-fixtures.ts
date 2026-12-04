@@ -14,7 +14,7 @@ export const styleSubmission: Submission = {
     style: { property: 'padding-top', before: '16px', after: '28px' }, text: null, note: null,
     element: {
       reviewId: 'member-card', reviewKey: 'mina-rao', anchor: '[data-review-id="member-card"]', path: '',
-      selector: '[data-review-id="member-card"][data-review-key="mina-rao"]', label: 'member-card (mina-rao)', text: 'Mina Rao',
+      selector: '[data-review-id="member-card"][data-review-key="mina-rao"]', rule: '.directory .member-card:nth-of-type(1)', label: 'member-card (mina-rao)', text: 'Mina Rao',
       source: { component: 'MemberCard', instancePath: '/ClubWeb/DirectoryPage[]/MemberCard[mina-rao]', file: null, line: null },
       state: null,
     },

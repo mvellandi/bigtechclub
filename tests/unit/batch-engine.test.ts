@@ -281,3 +281,45 @@ test('the queue applies a text batch itself; an agent cannot claim one', async (
   await expect(engine.claim(job, 'test worker')).rejects.toThrow(/text batch/);
   expect(store.batches.get(job.id)?.status).toBe('queued');
 });
+
+const styleEdit = (value: string, media = '') => ({
+  id: 'color', updatedAt: '2026-12-04T10:00:00Z', variant: 'field-quest', rule: '.book-hero .intro', media,
+  interaction: 'base' as const, property: 'color', value,
+});
+
+test('Save on the Edits row writes edits.css and the texts, and commits at once without a Compare', async () => {
+  commit('src/club-web/variants/field-quest/mount.ts', "import './field-quest.css';\nexport const mount = 1;\n");
+  commit('src/club-web/variants/field-quest/field-quest.css', '.field-quest { color: black; }\n');
+  const head = run('rev-parse', 'HEAD');
+  const saved = await engine.saveEdits({
+    app: 'Club Web', variants: ['field-quest'], texts: [edit],
+    styles: [styleEdit('#087d2f'), { ...styleEdit('1.2rem', '(max-width: 480px)'), id: 'size', property: 'font-size' }],
+  });
+  expect(saved).toMatchObject({ kind: 'edit', status: 'integrated', scope: 'variant/club-web/field-quest' });
+  expect(run('rev-parse', 'HEAD^')).toBe(head);
+  expect(read('src/club-web/variants/field-quest/edits.css')).toContain('.field-quest .book-hero .intro {\n    color: #087d2f');
+  expect(read('src/club-web/variants/field-quest/edits.css')).toContain('@media (max-width: 480px)');
+  expect(read('src/club-web/variants/field-quest/mount.ts')).toBe("import './field-quest.css';\nimport './edits.css';\nexport const mount = 1;\n");
+  expect(read(quest)).toContain('Trail notes');
+  expect(run('log', '-1', '--format=%s')).toBe('Review edits (field-quest): 2 style, 1 text');
+
+  // A second Save replaces the value of the same rule and keeps one import.
+  await engine.saveEdits({ app: 'Club Web', variants: ['field-quest'], texts: [], styles: [styleEdit('#0a5c24')] });
+  const css = read('src/club-web/variants/field-quest/edits.css');
+  expect(css.match(/color:/g)).toHaveLength(1);
+  expect(css).toContain('#0a5c24');
+  expect(read('src/club-web/variants/field-quest/mount.ts').match(/edits\.css/g)).toHaveLength(1);
+});
+
+test('a variant without a root class gets its data-variant prefix; a failed save is replaced by the next one', async () => {
+  commit('src/club-web/variants/pocket-atlas/mount.ts', "import './pocket-atlas.css';\n");
+  commit('src/club-web/variants/pocket-atlas/pocket-atlas.css', '[data-variant="pocket-atlas"] main { color: black; }\n');
+  const failing = batchEngine({ root, store: () => store, worktrees: join(dir, 'worktrees'), checks: () => 'Typecheck failed.' });
+  const input = { app: 'Club Web', variants: ['pocket-atlas'] as [string], texts: [], styles: [{ ...styleEdit('red'), variant: 'pocket-atlas' }] };
+  const failed = await failing.saveEdits(input);
+  expect(failed).toMatchObject({ status: 'failed', reason: 'Typecheck failed.' });
+  const saved = await engine.saveEdits(input);
+  expect(saved.status).toBe('integrated');
+  expect(store.batches.get(failed.id)?.status).toBe('withdrawn');
+  expect(read('src/club-web/variants/pocket-atlas/edits.css')).toContain('[data-variant="pocket-atlas"] .book-hero .intro');
+});

@@ -1,6 +1,6 @@
-// Batches against a temporary repository (tests/support/temporary-repository.ts): Save text makes a real
-// candidate, an agent batch gets a real worktree, Compare shows the candidate next to the accepted base, and Verify
-// commits it. The suite's own server uses the test queue, which makes no candidates. No agent or model runs: the
+// Batches against a temporary repository (tests/support/temporary-repository.ts): Save on the Edits row commits
+// the edits at once, an agent batch gets a real worktree, Compare shows the candidate next to the accepted base with
+// the open edits on both, and the check commits it. The suite's own server uses the test queue, which makes no candidates. No agent or model runs: the
 // test plays the agent with queue operations and a file write.
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,57 +16,57 @@ test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.beforeAll(async () => { repository = await temporaryRepository(port); });
 test.afterAll(async () => { await repository?.close(); });
 
-test('Compare shows the candidate next to the accepted base, with drafts off, and Verify commits it', async ({ page }) => {
-  await page.goto(`${repository.url}/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=layered&layer=1`);
+test('Save commits the style and text edits at once; the frames show the drafts until then', async ({ page }) => {
+  const url = (layer: number) => `${repository.url}/review/?variants=field-quest,pocket-atlas,reading-room&width=390&path=/book&inspector=layered&layer=${layer}`;
+  await page.goto(url(1));
   const frame = (title: string) => page.frameLocator(`iframe[title="${title} at 390 px"]`);
   const intro = (title: string) => frame(title).locator('.page-heading p.intro').first();
+  const color = (title: string) => intro(title).evaluate(node => getComputedStyle(node).color);
   const inspector = page.getByRole('region', { name: 'Inspector' });
   const changes = page.getByRole('region', { name: 'Changes', exact: true });
   const before = (await intro('Field Quest').textContent())!;
-  const after = `${before} Candidate.`;
+  const after = `${before} Saved.`;
+  const select = async () => {
+    await page.getByRole('button', { name: 'Select element' }).click();
+    await intro('Field Quest').click({ force: true });
+    await waitForSettled(page);
+  };
 
-  await page.getByRole('button', { name: 'Select element' }).click();
-  await intro('Field Quest').click({ force: true });
-  await waitForSettled(page);
+  await select();
   await inspector.getByRole('button', { name: 'All variants' }).click();
   await inspector.getByRole('textbox', { name: 'Text' }).fill(after);
   await waitForSettled(page);
-  const group = changes.getByRole('group', { name: `Text ${before}` });
-  await expect(group).toContainText('Saves to src/data/fixtures/book.json.');
-  await group.getByRole('button', { name: 'Save text' }).click();
+  await page.goto(url(6));
+  await select();
+  await inspector.getByLabel('Text color').fill('#087d2f');
   await waitForSettled(page);
+  await expect.poll(() => color('Field Quest')).toBe('rgb(8, 125, 47)');
+  await expect(intro('Pocket Atlas')).toHaveText(after);
 
-  const batches = page.getByRole('region', { name: 'Batches' });
-  await batches.getByText(`Text · ${before}`).click();
-  await expect(batches).toContainText('ready to verify');
-  await batches.getByRole('button', { name: 'Compare' }).click();
+  const row = changes.getByRole('group', { name: 'Edits' });
+  await expect(row).toContainText('Edits · 4');
+  await row.locator('summary').first().click();
+  await expect(row.getByRole('group', { name: `Text ${before}` })).toContainText('Saves to src/data/fixtures/book.json.');
+  await row.getByRole('button', { name: 'Save edits' }).click();
 
-  // The base pane comes from the checkout, and the candidate pane from the candidate's own server. Drafts are off,
-  // so the base pane shows the accepted text although the draft is still in Changes.
-  await expect(intro('Field Quest candidate')).toHaveText(after, { timeout: 60_000 });
-  await expect(intro('Field Quest accepted')).toHaveText(before);
-  await expect(page.locator('iframe[title="Field Quest candidate at 390 px"]')).toHaveAttribute('src', /^\/__candidate\/[^/]+\/club-web\//);
-  await expect(page.locator('iframe[title="Pocket Atlas at 390 px"]')).toHaveCount(0);
-
-  // The candidate edits the shared file, so another variant shows the change too.
-  await page.getByRole('group', { name: 'Compare' }).getByLabel('Variant').selectOption({ label: 'Pocket Atlas' });
-  await expect(intro('Pocket Atlas candidate')).toHaveText(after);
-  await expect(intro('Pocket Atlas accepted')).toHaveText(before);
-  expect(repository.git('log', '-1', '--format=%s')).toBe('Test base');
-
-  // Verify commits the candidate. The comparison closes, and the variant frames show the new main.
-  await batches.getByRole('button', { name: 'Verify and commit' }).click();
-  await waitForSettled(page);
-  await expect(page.getByRole('group', { name: 'Compare' })).toHaveCount(0);
-  await expect(intro('Field Quest')).toHaveText(after);
-  expect(repository.git('log', '-1', '--format=%s')).toMatch(/^Review text \(field-quest, pocket-atlas, reading-room, shared\)/);
+  // Save writes and checks the edits, then commits them. The row goes away, and the frames show the new main.
+  await expect(row).toHaveCount(0, { timeout: 60_000 });
+  expect(repository.git('log', '-1', '--format=%s')).toBe('Review edits (field-quest, pocket-atlas, reading-room): 1 style, 1 text');
+  expect(repository.git('show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual([
+    'src/club-web/variants/field-quest/edits.css', 'src/club-web/variants/field-quest/mount.ts', 'src/data/fixtures/book.json',
+  ]);
+  expect(repository.git('show', 'HEAD:src/club-web/variants/field-quest/edits.css')).toContain('.field-quest .book-hero .intro');
+  await expect(intro('Pocket Atlas')).toHaveText(after, { timeout: 15_000 });
+  await expect.poll(() => color('Field Quest'), { timeout: 15_000 }).toBe('rgb(8, 125, 47)');
+  await page.getByLabel('Show changes in previews').count().then(count => expect(count).toBe(0));
 });
 
-test('Watch shows an agent\'s worktree live; the report freezes it as the candidate, and Verify commits it', async ({ page }) => {
+test('A note goes to an agent: A links its session, Watch shows its worktree live, and the check commits the result', async ({ page }) => {
   await page.goto(`${repository.url}/review/?variants=field-quest,pocket-atlas&width=390&path=/book`);
   const frame = (title: string) => page.frameLocator(`iframe[title="${title} at 390 px"]`);
   const intro = (title: string) => frame(title).locator('.page-heading p.intro').first();
   const color = (title: string) => intro(title).evaluate(node => getComputedStyle(node).color);
+  const padding = (title: string) => intro(title).evaluate(node => getComputedStyle(node).paddingTop);
   const note = 'Make the introduction red.';
   const stylesheet = 'src/club-web/variants/field-quest/field-quest.css';
   const rule = '\n.field-quest .page-heading p.intro { color: rgb(200, 0, 0); }\n';
@@ -74,18 +74,15 @@ test('Watch shows an agent\'s worktree live; the report freezes it as the candid
   await page.getByRole('button', { name: 'Select element' }).click();
   await intro('Field Quest').click({ force: true });
   await waitForSettled(page);
+  // An open edit: Compare shows it in both panes.
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('40px');
   await page.getByLabel('Note').fill(note);
   await page.getByRole('button', { name: 'Save note' }).click();
   await waitForSettled(page);
-  const drafts = page.getByRole('region', { name: 'Field Quest changes' });
-  await drafts.locator('summary').click();
-  await drafts.getByRole('button', { name: 'Submit change set' }).click();
+  const row = page.locator('.changes .row').filter({ hasText: note });
+  await row.getByRole('button', { name: 'Send to the agent' }).click();
   await waitForSettled(page);
-  await page.getByRole('button', { name: 'Send to agent' }).click();
-  await waitForSettled(page);
-  const batches = page.getByRole('region', { name: 'Batches' });
-  const batch = batches.locator('details.batch').filter({ hasText: note });
-  await expect(batch).toContainText('Note · 1 request · queued');
+  await expect(row).toContainText('waiting for the agent');
 
   // The test plays the agent: it claims the batch and edits the stylesheet in the worktree that the queue made.
   const view = await sendQueueOperation(repository.url, { type: 'history' }) as QueueView;
@@ -93,12 +90,21 @@ test('Watch shows an agent\'s worktree live; the report freezes it as the candid
   expect(queued.scope).toBe('variant/club-web/field-quest');
   const ref = { id: queued.id, revision: queued.revision };
   const work = await sendQueueOperation(repository.url, { type: 'claimBatch', ref, worker: 'test' }) as AgentWork;
-  await expect(batch).toContainText('applying');
-  await batch.locator('summary').first().click();
-  await batch.getByRole('button', { name: 'Watch' }).click();
+  await expect(row).toContainText('agent working');
+  await expect(row.getByRole('button', { name: 'An agent works on this. Its session is not known yet.' })).toHaveText('A');
+  await sendQueueOperation(repository.url, { type: 'assignBatch', ref, session: '[Batch note](t3-thread://v2/env/thread-1)' });
+  const session = row.getByRole('link', { name: 'Agent session: Batch note' });
+  await expect(session).toHaveAttribute('href', 't3-thread://v2/env/thread-1');
+  await expect(session).toHaveAttribute('data-state', 'agent');
+  await expect(row.getByRole('button', { name: 'The agent is working' })).toBeDisabled();
+
+  await row.locator('summary').first().click();
+  await row.getByRole('button', { name: 'Watch' }).click();
   await expect(intro('Field Quest candidate')).toBeVisible({ timeout: 60_000 });
   const before = await color('Field Quest accepted');
   expect(await color('Field Quest candidate')).toBe(before);
+  expect(await padding('Field Quest accepted')).toBe('40px');
+  expect(await padding('Field Quest candidate')).toBe('40px');
 
   // Each file the agent saves shows at once in the candidate pane. The main checkout does not change.
   appendFileSync(join(work.path, stylesheet), rule);
@@ -106,16 +112,19 @@ test('Watch shows an agent\'s worktree live; the report freezes it as the candid
   expect(await color('Field Quest accepted')).toBe(before);
   expect(repository.git('status', '--porcelain')).toBe('');
 
-  // The report freezes the worktree as the candidate. The pane switches to it.
+  // The report freezes the worktree as the candidate. The pane switches to it, and the check accepts it.
   await sendQueueOperation(repository.url, { type: 'reportBatch', ref, token: work.token, note: 'The introduction is red.' });
-  await expect(batch).toContainText('ready to verify');
-  await expect(batch).toContainText('The introduction is red.');
-  await expect(batch.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(row).toContainText('ready to accept');
+  await expect(row).toContainText('The introduction is red.');
+  await expect(row.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => color('Field Quest candidate').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
+  const accept = row.getByRole('button', { name: 'Accept and commit' });
+  await expect(accept).toHaveAttribute('data-state', 'accepted');
 
-  await batch.getByRole('button', { name: 'Verify and commit' }).click();
+  await accept.click();
   await waitForSettled(page);
   await expect(page.getByRole('group', { name: 'Compare' })).toHaveCount(0);
+  await expect(row).toHaveCount(0);
   expect(repository.git('log', '-1', '--format=%B')).toContain(`Review batch (note, variant/club-web/field-quest): 1 request for field-quest`);
   expect(repository.git('show', '--name-only', '--format=', 'HEAD')).toBe(stylesheet);
   await expect.poll(() => color('Field Quest'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');

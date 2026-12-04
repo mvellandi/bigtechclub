@@ -58,6 +58,51 @@ export function selectorFor(identity: ElementIdentity, instances: Instances) {
   return identity.path ? `${base} > ${identity.path}` : base;
 }
 
+/** Ancestors whose class names a page part. Their classes come first as the context of a rule. */
+const sections = new Set(['section', 'article', 'aside', 'nav', 'dialog', 'form']);
+
+/**
+ * A short class selector for source CSS (edits.css) that matches exactly `targets` on this page. It uses no review
+ * attributes. The order: the element's class in the nearest page part (`.book-hero .intro`), then in any classed
+ * ancestor, then in two ancestors, then a structural path from the nearest classed ancestor.
+ * Risk: a selector that fits this page can also match elements on other routes.
+ */
+export function ruleFor(element: Element, targets: readonly Element[]) {
+  const doc = element.ownerDocument;
+  const wanted = new Set(targets);
+  const fits = (selector: string) => {
+    const found = doc.querySelectorAll(selector);
+    return found.length === wanted.size && [...found].every(node => wanted.has(node));
+  };
+  const classesOf = (node: Element) => [...node.classList].filter(name => plainClass.test(name) && !name.startsWith('review'))
+    .map(name => '.' + CSS.escape(name));
+  const own = classesOf(element);
+  const leaves = own.length ? own : [element.localName];
+  const near: string[] = [];
+  const all: string[] = [];
+  const root = doc.getElementById('root');
+  for (let node = element.parentElement; node && node !== root && node.localName !== 'body'; node = node.parentElement) {
+    if (sections.has(node.localName)) near.push(...classesOf(node));
+    all.push(...classesOf(node));
+  }
+  for (const context of [...near, ...all]) {
+    for (const leaf of leaves) if (fits(`${context} ${leaf}`)) return `${context} ${leaf}`;
+  }
+  for (const [index, outer] of all.entries()) {
+    for (const inner of all.slice(0, index)) {
+      for (const leaf of leaves) if (fits(`${outer} ${inner} ${leaf}`)) return `${outer} ${inner} ${leaf}`;
+    }
+  }
+  const steps: string[] = [];
+  for (let node: Element | null = element; node && node !== root; node = node.parentElement) {
+    steps.unshift(step(node));
+    const parent = node.parentElement;
+    const context = parent && parent !== root ? classesOf(parent)[0] : undefined;
+    if (context && fits(`${context} > ${steps.join(' > ')}`)) return `${context} > ${steps.join(' > ')}`;
+  }
+  return steps.join(' > ');
+}
+
 /** The element and its ancestors up to `main` (inclusive), outermost first. */
 export function ancestry(element: Element) {
   const chain: Element[] = [];

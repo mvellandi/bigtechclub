@@ -9,7 +9,7 @@ import { StateAction, StateStep } from '../manifest';
 import { editableProperties } from './properties';
 import { readReviewCommit } from './queue/client';
 import { Commit } from './queue/protocol';
-import { ancestry, describe, identify, selectorFor } from './selection';
+import { ancestry, describe, identify, ruleFor, selectorFor } from './selection';
 import type {} from '../bridge.dev';
 
 const frameStyle = `
@@ -26,6 +26,8 @@ export const pathOf = (win: Window) => win.location.hash.slice(1) || '/';
 
 export const Selection = Schema.Struct({
   identity: Identity,
+  /** Class selectors for source CSS: this element, and every instance (selection.ts, ruleFor). */
+  rules: Schema.Struct({ one: Schema.String, all: Schema.String }),
   matchingCount: Schema.Int,
   routeId: Schema.NullOr(Schema.String),
   path: Schema.String,
@@ -178,6 +180,7 @@ function selectionOf(element: Element): typeof Selection.Type {
   const ownNode = ownTextNode(element);
   return {
     identity,
+    rules: { one: ruleFor(element, [element]), all: ruleFor(element, matches) },
     matchingCount: matches.length,
     routeId: doc.querySelector('main[data-route-id]')?.getAttribute('data-route-id') ?? null,
     path: pathOf(win),
