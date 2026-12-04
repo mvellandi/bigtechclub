@@ -1,23 +1,19 @@
-import React from 'react';
-import { render, toPlainText } from 'react-email';
-import type { Plugin } from 'vite';
-import { ChapterAnnouncement } from './chapter-announcement.tsx';
-import { announcement, subject } from './fixture.ts';
+import { join } from 'node:path';
+import { runnerImport, type Plugin } from 'vite';
 
-async function exportMessage() {
-  const html = await render(<ChapterAnnouncement {...announcement} />);
-  return [
-    { name: 'index.html', type: 'text/html', body: html },
-    { name: 'chapter-announcement.txt', type: 'text/plain', body: toPlainText(html) + '\n' },
-    { name: 'message.json', type: 'application/json', body: JSON.stringify({ subject, preheader: announcement.preheader }, null, 2) + '\n' },
-  ];
+/** Renders the message through Vite's module runner, so its sources are no config dependencies. */
+async function exportMessage(root: string) {
+  const { module } = await runnerImport<typeof import('./messages.tsx')>(join(root, 'src/email/messages.tsx'), {
+    root, configFile: false, logLevel: 'silent',
+  });
+  return module.exportMessage();
 }
 
-export function emailExports(): Plugin {
+export function emailExports(root: string): Plugin {
   return {
     name: 'chapter-announcement',
     async configureServer(server) {
-      const files = await exportMessage();
+      const files = await exportMessage(root);
       server.middlewares.use((request, response, next) => {
         const path = request.url?.split('?')[0];
         const file = files.find(file => path === '/email/' + file.name || (file.name === 'index.html' && path === '/email/'));
@@ -27,7 +23,7 @@ export function emailExports(): Plugin {
       });
     },
     async generateBundle() {
-      for (const file of await exportMessage()) {
+      for (const file of await exportMessage(root)) {
         this.emitFile({ type: 'asset', fileName: 'email/' + file.name, source: file.body });
       }
     },

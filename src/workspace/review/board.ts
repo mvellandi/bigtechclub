@@ -21,9 +21,9 @@ import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
 import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
-import { batchStatus, closedBatchStatuses, currentRequest, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
+import { batchStatus, closedBatchStatuses, currentRequest, editBatchOf, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
-import { BatchRecord, CandidateView, Commit, Reference, TextEdit, TextOption, changeKind, queueChangedEvent } from './queue/protocol';
+import { BatchRecord, CandidateView, Commit, Reference, TextEdit, TextOption, changeKind, queueChangedEvent, type QueueView } from './queue/protocol';
 import './board.css';
 
 const heights = { 390: 844, 768: 1024, 1280: 800 };
@@ -122,6 +122,27 @@ const openCandidate = Command.make('OpenReviewCandidate', { args: { ref: Referen
   })));
 
 /** Stops the candidate preview. A failure leaves it to stop with the next one or with the dev server. */
+/** Shows a row's done state for two seconds, then removes the row. */
+const finishRow = Command.make('FinishReviewRow', { args: { key: Schema.String } }, ({ key }) =>
+  Effect.sleep('2 seconds').pipe(Effect.as(Message.RowFinished({ key }))));
+
+/** Rows whose work was committed since the previous queue view: the Edits row, and agent batches. */
+function newlyCommitted(app: string, before: QueueView | null, after: QueueView) {
+  if (!before) return [];
+  const wasOpen = (batch: BatchRecord) => !before.batches.some(old => old.id === batch.id && old.status === 'integrated');
+  const edits = editBatchOf(after, app);
+  return [
+    ...(edits?.status === 'integrated' && wasOpen(edits) ? ['edits'] : []),
+    ...after.batches.filter(batch => batch.kind === 'agent' && batch.input.app === app && batch.status === 'integrated'
+      && before.batches.some(old => old.id === batch.id && old.status !== 'integrated')).map(batch => batch.id),
+  ];
+}
+
+/** An agent batch that became ready since the previous queue view. */
+const newlyReady = (app: string, before: QueueView | null, after: QueueView) => before ? after.batches.find(batch =>
+  batch.kind === 'agent' && batch.input.app === app && batch.status === 'candidate'
+  && before.batches.some(old => old.id === batch.id && old.status !== 'candidate')) ?? null : null;
+
 const closeCandidate = Command.make('CloseReviewCandidate', {}, () =>
   Effect.tryPromise(() => sendQueueOperation(window.location.origin, { type: 'closeCandidate' })).pipe(Effect.match({
     onSuccess: () => Component.noop,
@@ -270,7 +291,7 @@ const ReviewBoard = Html.component({
       ...$.props.initial,
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null, linked: [],
       scope: defaultScope, linkAll: false, linkToken: 0, unlinkable: [], textPlans: {}, changes: $.props.changes, showChanges: true, note: '', status: '',
-      columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, saving: false,
+      columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, saving: false, finished: [], accepting: [],
       compare: null, viewedCommit: $.props.openedCommit,
     };
     const planned = withPlans(initial);
@@ -490,8 +511,9 @@ const ReviewBoard = Html.component({
     },
     CompareVariantChosen: ($, { variant }) => $.model.compare ? $.evolve({ compare: { ...$.model.compare, variant } }) : $.model,
     CompareClosed: ($) => $.evolve({ compare: null }).run(closeCandidate.make({})),
-    BatchAction: ($, { action, ref, candidate }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, status: '' })
-      .run(QueueCommand.make({ action: { type: `${action}Batch`, ref, candidate } })),
+    BatchAction: ($, { action, ref, candidate }) => $.model.queueBusy ? $.model
+      : $.evolve({ queueBusy: true, status: '', accepting: action === 'verify' ? [ref.id] : [] })
+        .run(QueueCommand.make({ action: { type: `${action}Batch`, ref, candidate } })),
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
     Reveal: ($, { change }) => {
       const model = $.model;
@@ -528,12 +550,30 @@ const ReviewBoard = Html.component({
       // The dev server serves the checkout's current files, so reloaded previews show queue.commit.
       // A new commit can move a text, so the text plans are asked again.
       const textPlans = queue.commit === $.model.queue?.commit ? $.model.textPlans : {};
-      const base = { ...$.model, queue, changes: retireClosed($.model.changes, queue), viewedCommit: queue.commit, textPlans };
-      const next = place === 'sync' ? base : place === 'save' ? { ...base, saving: false, status } : { ...base, queueBusy: false, status };
+      // A committed row shows its done state for a moment. The Edits row keeps its drafts until then.
+      const done = newlyCommitted($.model.app, $.model.queue, queue).filter(key => !$.model.finished.includes(key));
+      const finished = [...$.model.finished, ...done];
+      const changes = finished.includes('edits') ? $.model.changes : retireClosed($.model.changes, queue);
+      const base = { ...$.model, queue, changes, viewedCommit: queue.commit, textPlans, finished };
+      const next = place === 'sync' ? base : place === 'save' ? { ...base, saving: false, status } : { ...base, queueBusy: false, accepting: [], status };
       const planned = withPlans(next);
       const compared = keepCompare(planned.model);
-      const commands = [...planned.commands, ...compared.commands];
-      return commands.length ? $.set(compared.model).run(...commands) : $.set(compared.model);
+      // When an agent is done, the board shows its result next to the accepted base at once.
+      const ready = compared.model.compare ? null : newlyReady($.model.app, $.model.queue, queue);
+      const shown = ready && ready.kind === 'agent' ? {
+        model: { ...compared.model, picking: false, compare: {
+          ref: { id: ready.id, revision: ready.revision }, candidate: ready.candidate, variant: ready.input.variants[0], path: null, error: null,
+        } },
+        commands: [openCandidate.make({ ref: { id: ready.id, revision: ready.revision } })],
+      } : { model: compared.model, commands: [] };
+      const commands = [...planned.commands, ...compared.commands, ...shown.commands, ...done.map(key => finishRow.make({ key }))];
+      return commands.length ? $.set(shown.model).run(...commands) : $.set(shown.model);
+    },
+    RowFinished: ($, { key }) => {
+      const finished = $.model.finished.filter(entry => entry !== key);
+      const changes = key === 'edits' && $.model.queue ? retireClosed($.model.changes, $.model.queue) : $.model.changes;
+      const model = { ...$.model, finished, changes };
+      return changes === $.model.changes ? $.set(model) : $.set(model).run(persist.make({ changes }));
     },
     WithdrawRequest: ($, { ref }) => $.model.queueBusy ? $.model : $.evolve({ queueBusy: true, status: '' })
       .run(QueueCommand.make({ action: { type: 'withdraw', ref } })),
@@ -546,7 +586,7 @@ const ReviewBoard = Html.component({
       return $.set(planned.model).run(persist.make({ changes, status: 'The request is back in Changes. Edit it, then submit it again.' }), ...planned.commands);
     },
     QueueFailed: ($, { status, place }) => place === 'sync' ? $.evolve({ status })
-      : place === 'save' ? $.evolve({ saving: false, status }) : $.evolve({ queueBusy: false, status }),
+      : place === 'save' ? $.evolve({ saving: false, status }) : $.evolve({ queueBusy: false, accepting: [], status }),
     Status: ($, { status }) => $.evolve({ status }),
   },
   view: (h, model) => {
@@ -617,7 +657,8 @@ const ReviewBoard = Html.component({
               ),
               h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
                 PreviewFrame(h, {
-                  key: `${group.id}:${width}:${scenario}:${model.viewedCommit ?? ''}`,
+                  // No commit in the key: a commit reaches the frame through hot updates, without a remount.
+                  key: `${group.id}:${width}:${scenario}`,
                   props: {
                     title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
                     config: {

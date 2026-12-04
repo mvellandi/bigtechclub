@@ -105,8 +105,9 @@ function textGroupView(h: Html.H<Message>, model: Board, group: TextGroup, edita
 /** The Edits row: every style and exact text draft of the app, saved as one bundle. */
 function editsRow(h: Html.H<Message>, model: Board, edits: Edits) {
   const { styles, groups, entries, running, failed } = edits;
-  const state: State = running ? 'processing' : failed ? 'failed' : 'idle';
-  const label = running ? 'Saving edits' : failed ? `Save ${failed.status}. Save again` : 'Save edits';
+  const done = model.finished.includes('edits');
+  const state: State = done ? 'accepted' : running ? 'processing' : failed ? 'failed' : 'idle';
+  const label = done ? 'Saved' : running ? 'Saving edits' : failed ? `Save ${failed.status}. Save again` : 'Save edits';
   const variants = appFor(model.app).groups.filter(group => styles.some(change => change.variant === group.id));
   return h.div.class('row').attrs({ role: 'group', 'aria-label': 'Edits', 'data-state': state }).children(
     h.details.children(
@@ -119,11 +120,11 @@ function editsRow(h: Html.H<Message>, model: Board, edits: Edits) {
       groups.filter(group => group.chosen?.handling !== 'request').map(group => textGroupView(h, model, group, !running)),
     ),
     h.div.class('row-actions').children(
-      running
-        ? stateIcon(h, model, 'edits:save', label, LoaderCircle, 'processing')
+      done ? stateIcon(h, model, 'edits:save', label, Check, 'accepted')
+        : running ? stateIcon(h, model, 'edits:save', label, LoaderCircle, 'processing')
         : iconButton(h, model, 'edits:save', label, Save, entries.length && model.queue ? Message.SaveEdits() : null, { state }),
       iconButton(h, model, 'edits:discard', 'Discard edits', X,
-        running ? null : Message.RemoveMany({ ids: entries.map(change => change.id) })),
+        running || done ? null : Message.RemoveMany({ ids: entries.map(change => change.id) })),
     ),
   );
 }
@@ -147,7 +148,9 @@ function agentRows(model: Board, edits: Edits): AgentRow[] {
   const requestOf = (batch: BatchRecord) => batch.kind === 'agent'
     ? queue?.requests.find(request => request.id === batch.input.requests[0].id && request.revision === batch.input.requests[0].revision) ?? null
     : null;
-  const open = (queue?.batches ?? []).filter(batch => batch.kind === 'agent' && batch.input.app === model.app && !closedBatchStatuses.includes(batch.status));
+  // A committed batch stays for a moment in its done state.
+  const open = (queue?.batches ?? []).filter(batch => batch.kind === 'agent' && batch.input.app === model.app
+    && (!closedBatchStatuses.includes(batch.status) || model.finished.includes(batch.id)));
   const sent = open.map(batch => {
     const changes = requestOf(batch)?.submission.changes ?? [];
     return { key: batch.id, label: changes[0]?.element.label ?? 'Change', changes, ids: [], batch, proposal: null, reason: batch.reason, text: null };
@@ -192,8 +195,9 @@ function agentRow(h: Html.H<Message>, model: Board, row: AgentRow) {
   const status = batch?.status ?? null;
   const ref = batch ? { id: batch.id, revision: batch.revision } : null;
   const problem = status === 'blocked' || status === 'failed' || status === 'stale';
-  const committing = status === 'accepting' || status === 'prepared';
-  const state: State = !batch ? 'idle' : status === 'queued' || committing ? 'processing' : status === 'candidate' ? 'accepted' : problem ? 'failed' : 'agent';
+  const done = batch !== null && model.finished.includes(batch.id);
+  const committing = status === 'accepting' || status === 'prepared' || (batch !== null && model.accepting.includes(batch.id));
+  const state: State = !batch ? 'idle' : done ? 'accepted' : status === 'queued' || committing ? 'processing' : problem ? 'failed' : 'agent';
   const action = (kind: 'verify' | 'reject' | 'withdraw' | 'resubmit') => ref && !model.queueBusy
     ? Message.BatchAction({ action: kind, ref, candidate: kind === 'verify' ? batch!.candidate : null }) : null;
   const id = (part: string) => `agent:${row.key}:${part}`;
@@ -203,21 +207,23 @@ function agentRow(h: Html.H<Message>, model: Board, row: AgentRow) {
       model.queueBusy || !model.queue ? null : row.proposal ? Message.AuthorizeProposal({ request: row.proposal }) : Message.SendDrafts({ ids: [...row.ids] }))
     : status === 'queued' ? stateIcon(h, model, id('send'), 'Waiting for the agent', LoaderCircle, 'processing')
     : agentLink(h, model, batch);
-  const info = status === 'candidate' ? iconButton(h, model, id('info'), 'Accept and commit', Check, action('verify'), { state: 'accepted' })
+  // Accepting the result is a save, like Save on the Edits row: Save, then the spinner, then the green check.
+  const info = done ? stateIcon(h, model, id('info'), 'Committed', Check, 'accepted')
     : committing ? stateIcon(h, model, id('info'), 'Committing', LoaderCircle, 'processing')
+    : status === 'candidate' ? iconButton(h, model, id('info'), 'Accept and commit', Save, action('verify'))
     : problem ? stateIcon(h, model, id('info'), `${batchLabels[status!]}: ${row.reason ?? ''}`.trim(), TriangleAlert, 'failed')
     : iconButton(h, model, id('info'), 'No result yet', Info, null);
   const remove = !batch
     ? row.proposal ? null : iconButton(h, model, id('remove'), 'Remove', X, Message.RemoveMany({ ids: [...row.ids] }))
     : iconButton(h, model, id('remove'), status === 'candidate' ? 'Withdraw: reject the result' : status === 'claimed' ? 'The agent is working' : 'Withdraw',
-      Undo2, status === 'candidate' ? action('reject') : ['queued', 'blocked', 'stale', 'failed'].includes(status!) ? action('withdraw') : null);
+      Undo2, done || committing ? null : status === 'candidate' ? action('reject') : ['queued', 'blocked', 'stale', 'failed'].includes(status!) ? action('withdraw') : null);
 
   const live = status === 'claimed';
   const comparable = live || (batch?.candidate != null && (status === 'candidate' || problem));
   const compared = model.compare?.ref.id === batch?.id && model.compare?.ref.revision === batch?.revision;
   return h.div.key(row.key).class('row').attrs({ role: 'group', 'aria-label': row.label, 'data-state': state }).children(
     h.details.children(
-      h.summary(row.label, ' ', h.span.class('status').children('· ' + (status ? batchLabels[status] : row.proposal ? 'proposed' : 'not sent'))),
+      h.summary(row.label, ' ', h.span.class('status').children('· ' + (committing && !done ? 'committing' : status ? batchLabels[status] : row.proposal ? 'proposed' : 'not sent'))),
       row.text ? textGroupView(h, model, row.text, true) : changeList(h, row.changes),
       row.reason && h.p.class('reason').children(row.reason),
       batch && (comparable || problem) && h.div.class('actions').children(
@@ -272,7 +278,7 @@ function historyView(h: Html.H<Message>, model: Board) {
 export function changesView(h: Html.H<Message>, model: Board) {
   const edits = editsOf(model);
   const rows = agentRows(model, edits);
-  const showEdits = edits.entries.length > 0 || edits.running || edits.failed !== null;
+  const showEdits = edits.entries.length > 0 || edits.running || edits.failed !== null || model.finished.includes('edits');
   return [h.section.class('changes').attr('aria-labelledby', 'changes-title').children(
     h.h2.id('changes-title').children('Changes'),
     model.changes.some(change => change.app === model.app && (change.style || change.text)) && h.label.class('toggle').children(

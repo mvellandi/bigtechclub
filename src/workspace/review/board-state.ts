@@ -79,6 +79,10 @@ export const Board = Schema.Struct({
   queueBusy: Schema.Boolean,
   /** Save on the Edits row runs: the queue writes and checks the edits. */
   saving: Schema.Boolean,
+  /** Rows that show their done state for a moment before they go: `edits` or an agent batch ID. */
+  finished: Schema.Array(Schema.String),
+  /** Agent batches whose accept runs: the queue writes and checks the commit. */
+  accepting: Schema.Array(Schema.String),
   /**
    * The batch whose candidate the frames show next to the accepted base, in one variant, with drafts off.
    * `path` is where the board's server serves the candidate. It is null while the candidate preview starts.

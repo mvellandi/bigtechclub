@@ -52,6 +52,8 @@ export const Message = UiSchema.TaggedEnum({
   Remove: { id: Schema.String },
   AuthorizeProposal: { request: RequestRecord },
   QueueChanged: {},
+  /** The done state of a row was shown long enough: the row goes. */
+  RowFinished: { key: Schema.String },
   WithdrawRequest: { ref: Reference },
   EditRequest: { request: RequestRecord },
   RequestReopened: { changes: Schema.Array(Change) },

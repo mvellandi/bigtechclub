@@ -15,7 +15,7 @@ export default defineConfig(async ({ command, isPreview }) => ({
   server: { port: 5173, strictPort: true },
   // Starts the Effect UI DevTools MCP server during `vite dev` only. The bridge mounts the overlay.
   plugins: [
-    tailwindcss(), emailExports(), !candidate && DevToolsVite.plugin({ overlay: false, hot: false }),
+    tailwindcss(), emailExports(projectRoot), !candidate && DevToolsVite.plugin({ overlay: false, hot: false }),
     command === 'serve' && !isPreview && !candidate && (await import('./src/workspace/review/queue/plugin.ts')).reviewQueuePlugin(projectRoot),
   ],
   publicDir: 'public',

@@ -49,8 +49,9 @@ test('Save commits the style and text edits at once; the frames show the drafts 
   await expect(row.getByRole('group', { name: `Text ${before}` })).toContainText('Saves to src/data/fixtures/book.json.');
   await row.getByRole('button', { name: 'Save edits' }).click();
 
-  // Save writes and checks the edits, then commits them. The row goes away, and the frames show the new main.
-  await expect(row).toHaveCount(0, { timeout: 60_000 });
+  // Save writes and checks the edits, then commits them. The row shows a green check, then goes away.
+  await expect(row.getByRole('button', { name: 'Saved' })).toHaveAttribute('data-state', 'accepted', { timeout: 60_000 });
+  await expect(row).toHaveCount(0);
   expect(repository.git('log', '-1', '--format=%s')).toBe('Review edits (field-quest, pocket-atlas, reading-room): 1 style, 1 text');
   expect(repository.git('show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual([
     'src/club-web/variants/field-quest/edits.css', 'src/club-web/variants/field-quest/mount.ts', 'src/data/fixtures/book.json',
@@ -112,17 +113,20 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   expect(await color('Field Quest accepted')).toBe(before);
   expect(repository.git('status', '--porcelain')).toBe('');
 
-  // The report freezes the worktree as the candidate. The pane switches to it, and the check accepts it.
+  // The report freezes the worktree as the candidate. The board opens Compare on it by itself.
+  await row.getByRole('button', { name: 'Watch' }).click();
+  await expect(page.getByRole('group', { name: 'Compare' })).toHaveCount(0);
   await sendQueueOperation(repository.url, { type: 'reportBatch', ref, token: work.token, note: 'The introduction is red.' });
   await expect(row).toContainText('ready to accept');
+  await expect(page.getByRole('group', { name: 'Compare' })).toBeVisible();
   await expect(row).toContainText('The introduction is red.');
   await expect(row.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => color('Field Quest candidate').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
+  // Accept is a save: the spinner while the queue commits, then a green check, then the row goes.
   const accept = row.getByRole('button', { name: 'Accept and commit' });
-  await expect(accept).toHaveAttribute('data-state', 'accepted');
-
+  await expect(accept).toHaveAttribute('data-state', 'idle');
   await accept.click();
-  await waitForSettled(page);
+  await expect(row.getByRole('button', { name: 'Committed' })).toHaveAttribute('data-state', 'accepted', { timeout: 60_000 });
   await expect(page.getByRole('group', { name: 'Compare' })).toHaveCount(0);
   await expect(row).toHaveCount(0);
   expect(repository.git('log', '-1', '--format=%B')).toContain(`Review batch (note, variant/club-web/field-quest): 1 request for field-quest`);
