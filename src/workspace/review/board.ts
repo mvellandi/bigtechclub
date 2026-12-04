@@ -273,8 +273,8 @@ function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: 
         type: 'button', 'aria-label': 'Close comparison',
       })).on('click', Message.CompareClosed()).children(icon(h, X, { size: 16 }))),
     ),
-    pane('base', 'current', origin, model.viewedCommit),
-    pane('candidate', 'previous', compare.path && origin + compare.path.slice(1), compare.candidate),
+    pane('base', 'previous', origin, model.viewedCommit),
+    pane('candidate', 'current', compare.path && origin + compare.path.slice(1), compare.candidate),
   ];
 }
 

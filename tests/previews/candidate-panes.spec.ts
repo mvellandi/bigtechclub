@@ -115,16 +115,16 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
 
   await row.locator('summary').first().click();
   await row.getByRole('button', { name: 'Watch' }).click();
-  await expect(intro('Field Quest previous')).toBeVisible({ timeout: 60_000 });
-  const before = await color('Field Quest current');
-  expect(await color('Field Quest previous')).toBe(before);
-  expect(await padding('Field Quest current')).toBe('40px');
+  await expect(intro('Field Quest current')).toBeVisible({ timeout: 60_000 });
+  const before = await color('Field Quest previous');
+  expect(await color('Field Quest current')).toBe(before);
   expect(await padding('Field Quest previous')).toBe('40px');
+  expect(await padding('Field Quest current')).toBe('40px');
 
   // Each file the agent saves shows at once in the candidate pane. The main checkout does not change.
   appendFileSync(join(work.path, stylesheet), rule);
-  await expect.poll(() => color('Field Quest previous'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
-  expect(await color('Field Quest current')).toBe(before);
+  await expect.poll(() => color('Field Quest current'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
+  expect(await color('Field Quest previous')).toBe(before);
   expect(repository.git('status', '--porcelain')).toBe('');
 
   // The report freezes the worktree as the candidate. The board opens Compare on it by itself.
@@ -135,7 +135,7 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await expect(page.getByRole('group', { name: 'Compare' })).toBeVisible();
   await expect(row).toContainText('The introduction is red.');
   await expect(row.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => color('Field Quest previous').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
+  await expect.poll(() => color('Field Quest current').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
   // Accept is a save: the spinner while the queue commits, then a green check, then the row goes.
   const accept = row.getByRole('button', { name: 'Accept and commit' });
   await expect(accept).toHaveAttribute('data-state', 'idle');
@@ -146,4 +146,8 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   expect(repository.git('log', '-1', '--format=%B')).toContain(`Review batch (note, variant/club-web/field-quest): 1 request for field-quest`);
   expect(repository.git('show', '--name-only', '--format=', 'HEAD')).toBe(stylesheet);
   await expect.poll(() => color('Field Quest'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await intro('Field Quest').click({ force: true });
+  await waitForSettled(page);
+  await expect(page.getByRole('button', { name: 'Select element' })).toHaveAttribute('aria-pressed', 'false');
 });
