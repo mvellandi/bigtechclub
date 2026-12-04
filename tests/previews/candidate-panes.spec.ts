@@ -2,7 +2,7 @@
 // the edits at once, an agent batch gets a real worktree, Compare shows the candidate next to the accepted base with
 // the open edits on both, and the check commits it. The suite's own server uses the test queue, which makes no candidates. No agent or model runs: the
 // test plays the agent with queue operations and a file write.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { sendQueueOperation } from '../../src/workspace/review/queue/client';
 import { queueChangedEvent, type AgentWork, type QueueView } from '../../src/workspace/review/queue/protocol';
@@ -45,6 +45,8 @@ test('Save commits the style and text edits at once; the frames show the drafts 
 
   const row = changes.getByRole('group', { name: 'Edits' });
   await expect(row).toContainText('Edits · 4');
+  // The first Save of a variant adds edits.css and its import. A trial Save on main can have done that already.
+  const imported = existsSync(join(repository.root, 'src/club-web/variants/field-quest/edits.css'));
   await row.locator('summary').first().click();
   await expect(row.getByRole('group', { name: `Text ${before}` })).toContainText('Saves to src/data/fixtures/book.json.');
   await row.getByRole('button', { name: 'Save edits' }).click();
@@ -54,11 +56,13 @@ test('Save commits the style and text edits at once; the frames show the drafts 
   await expect(row).toHaveCount(0);
   expect(repository.git('log', '-1', '--format=%s')).toBe('Review edits (field-quest, pocket-atlas, reading-room): 1 style, 1 text');
   expect(repository.git('show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual([
-    'src/club-web/variants/field-quest/edits.css', 'src/club-web/variants/field-quest/mount.ts', 'src/data/fixtures/book.json',
+    'src/club-web/variants/field-quest/edits.css', ...(imported ? [] : ['src/club-web/variants/field-quest/mount.ts']), 'src/data/fixtures/book.json',
   ]);
   expect(repository.git('show', 'HEAD:src/club-web/variants/field-quest/edits.css')).toContain('.field-quest .book-hero .intro');
   await expect(intro('Pocket Atlas')).toHaveText(after, { timeout: 15_000 });
   await expect.poll(() => color('Field Quest'), { timeout: 15_000 }).toBe('rgb(8, 125, 47)');
+  // The selection stays. The inspector reads the element's values again from the committed source.
+  await expect(inspector.getByLabel('Text color')).toHaveValue('#087d2f');
   await page.getByLabel('Show changes in previews').count().then(count => expect(count).toBe(0));
 });
 
@@ -111,16 +115,16 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
 
   await row.locator('summary').first().click();
   await row.getByRole('button', { name: 'Watch' }).click();
-  await expect(intro('Field Quest candidate')).toBeVisible({ timeout: 60_000 });
-  const before = await color('Field Quest accepted');
-  expect(await color('Field Quest candidate')).toBe(before);
-  expect(await padding('Field Quest accepted')).toBe('40px');
-  expect(await padding('Field Quest candidate')).toBe('40px');
+  await expect(intro('Field Quest agent result')).toBeVisible({ timeout: 60_000 });
+  const before = await color('Field Quest current');
+  expect(await color('Field Quest agent result')).toBe(before);
+  expect(await padding('Field Quest current')).toBe('40px');
+  expect(await padding('Field Quest agent result')).toBe('40px');
 
   // Each file the agent saves shows at once in the candidate pane. The main checkout does not change.
   appendFileSync(join(work.path, stylesheet), rule);
-  await expect.poll(() => color('Field Quest candidate'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
-  expect(await color('Field Quest accepted')).toBe(before);
+  await expect.poll(() => color('Field Quest agent result'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
+  expect(await color('Field Quest current')).toBe(before);
   expect(repository.git('status', '--porcelain')).toBe('');
 
   // The report freezes the worktree as the candidate. The board opens Compare on it by itself.
@@ -131,7 +135,7 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await expect(page.getByRole('group', { name: 'Compare' })).toBeVisible();
   await expect(row).toContainText('The introduction is red.');
   await expect(row.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => color('Field Quest candidate').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
+  await expect.poll(() => color('Field Quest agent result').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
   // Accept is a save: the spinner while the queue commits, then a green check, then the row goes.
   const accept = row.getByRole('button', { name: 'Accept and commit' });
   await expect(accept).toHaveAttribute('data-state', 'idle');

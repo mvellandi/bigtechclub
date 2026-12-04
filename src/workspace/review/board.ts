@@ -7,7 +7,7 @@ import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
   Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor, frameUrl,
-  addLinked, initialGroupIds, keepFocused, locationFields, navigate, readBoard, routeFocus, select, targetsOf, toggleLinked, valuesFor,
+  addLinked, initialGroupIds, keepFocused, locationFields, navigate, readBoard, restyled, routeFocus, select, targetsOf, toggleLinked, valuesFor,
   type Selected,
 } from './board-state';
 import {
@@ -273,8 +273,8 @@ function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: 
         type: 'button', 'aria-label': 'Close comparison',
       })).on('click', Message.CompareClosed()).children(icon(h, X, { size: 16 }))),
     ),
-    pane('base', 'accepted', origin, model.viewedCommit),
-    pane('candidate', 'candidate', compare.path && origin + compare.path.slice(1), compare.candidate),
+    pane('base', 'current', origin, model.viewedCommit),
+    pane('candidate', 'agent result', compare.path && origin + compare.path.slice(1), compare.candidate),
   ];
 }
 
@@ -392,6 +392,8 @@ const ReviewBoard = Html.component({
         case 'PickingKey':
           if (event.cancel && !model.picking) return clearSelection(model);
           return $.evolve({ picking: event.cancel ? false : !model.picking });
+        case 'Restyled':
+          return restyled(model, variant, event.selection);
         case 'ActionMissing':
           return model.request?.token === event.requestToken
             ? $.evolve({ request: null, status: `The ${event.label} of this change could not be opened. The page may have changed.` })
@@ -694,6 +696,7 @@ const ReviewBoard = Html.component({
                     Linked: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Linked' } }),
                     LinkAvailable: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'LinkAvailable' } }),
                     PickingKey: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'PickingKey' } }),
+                    Restyled: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Restyled' } }),
                   },
                 }),
                 !focused && h.div.class('standby').attrs({ role: 'note', 'aria-label': `${group.name} standby` }).children(

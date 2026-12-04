@@ -97,6 +97,8 @@ export const FrameEvent = UiSchema.TaggedEnum({
   LinkAvailable: { available: Schema.Boolean, token: Schema.Int },
   /** Board keys pressed inside the preview: Cmd/Ctrl+Shift+C toggles picking. Escape ends picking or the selection. */
   PickingKey: { cancel: Schema.Boolean },
+  /** The source styles changed (a hot update, for example after Save): the selected element's values, read again. */
+  Restyled: { selection: Selection },
 });
 
 function upsertStyle(doc: Document, id: string, css: string) {
@@ -397,8 +399,26 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       checkLink();
     });
     observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
-    // A Vite hot update replaces a style sheet and drops its twin rules.
-    const styles = new MutationObserver(() => ensureStateTwins(doc));
+    // A Vite hot update replaces a style sheet and drops its twin rules. It can also change the selected element's
+    // source values, so the inspector reads them again. The board's own style elements (id `review-…`) do not count.
+    let restyleTimer: number | undefined;
+    const boardStyle = (node: Node) => ((node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.id ?? '').startsWith('review-');
+    const fromSource = (record: MutationRecord) => record.target === doc.head
+      ? [...record.addedNodes, ...record.removedNodes].some(node => !boardStyle(node))
+      : !boardStyle(record.target);
+    // The same hot update can render the page again, so the element can be missing for a moment: try for 2 s.
+    const restyle = (tries: number) => {
+      if (!config.selected || pathOf(win) !== config.selectedPath) return;
+      const node = doc.querySelector(config.selected);
+      if (node) emit(FrameEvent.Restyled({ selection: selectionOf(node) }));
+      else if (tries > 0) restyleTimer = window.setTimeout(() => restyle(tries - 1), 100);
+    };
+    const styles = new MutationObserver(records => {
+      ensureStateTwins(doc);
+      if (!records.some(fromSource)) return;
+      window.clearTimeout(restyleTimer);
+      restyleTimer = window.setTimeout(() => restyle(20), 50);
+    });
     styles.observe(doc.head, { childList: true, subtree: true, characterData: true });
     detach = () => {
       listeners.abort();
@@ -406,6 +426,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       observer.disconnect();
       styles.disconnect();
       window.clearTimeout(timer);
+      window.clearTimeout(restyleTimer);
       restore.forEach(reset => reset());
     };
     apply();

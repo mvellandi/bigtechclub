@@ -204,6 +204,15 @@ export function toggleLinked(model: Board, variant: string, selection: typeof Se
 }
 
 /** Adds the variant's matching element to the selection, once. */
+/** The selected or linked element of the variant with values read again after its source styles changed. */
+export function restyled(model: Board, variant: string, selection: typeof Selection.Type): Board {
+  const same = (target: Selected) => target.variant === variant
+    && target.identity.anchor === selection.identity.anchor && target.identity.path === selection.identity.path;
+  const update = (target: Selected): Selected => same(target) ? { ...target, ...selection } : target;
+  if (!model.selected || !targetsOf(model).some(same)) return model;
+  return { ...model, selected: update(model.selected), linked: model.linked.map(update) };
+}
+
 export function addLinked(model: Board, variant: string, selection: typeof Selection.Type): Board {
   if (!model.selected || model.selected.variant === variant || model.linked.some(target => target.variant === variant)) return model;
   return { ...model, linked: [...model.linked, { ...selection, variant, action: actionFor(model.app, variant, selection.context) }], status: '' };
