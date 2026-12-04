@@ -77,11 +77,12 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await page.goto(`${repository.url}/review/?variants=field-quest,pocket-atlas&width=390&path=/book`);
   const frame = (title: string) => page.frameLocator(`iframe[title="${title} at 390 px"]`);
   const intro = (title: string) => frame(title).locator('.page-heading p.intro').first();
-  const color = (title: string) => intro(title).evaluate(node => getComputedStyle(node).color);
+  const fontStyle = (title: string) => intro(title).evaluate(node => getComputedStyle(node).fontStyle);
+  const desired = await fontStyle('Field Quest') === 'italic' ? 'normal' : 'italic';
   const padding = (title: string) => intro(title).evaluate(node => getComputedStyle(node).paddingTop);
-  const note = 'Make the introduction red.';
+  const note = `Set the introduction font style to ${desired}.`;
   const stylesheet = 'src/club-web/variants/field-quest/field-quest.css';
-  const rule = '\n.field-quest .page-heading p.intro { color: rgb(200, 0, 0); }\n';
+  const rule = `\n.field-quest .page-heading p.intro { font-style: ${desired}; }\n`;
 
   await page.getByRole('button', { name: 'Select element' }).click();
   await intro('Field Quest').click({ force: true });
@@ -116,26 +117,26 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await row.locator('summary').first().click();
   await row.getByRole('button', { name: 'Watch' }).click();
   await expect(intro('Field Quest current')).toBeVisible({ timeout: 60_000 });
-  const before = await color('Field Quest previous');
-  expect(await color('Field Quest current')).toBe(before);
+  const before = await fontStyle('Field Quest previous');
+  expect(await fontStyle('Field Quest current')).toBe(before);
   expect(await padding('Field Quest previous')).toBe('40px');
   expect(await padding('Field Quest current')).toBe('40px');
 
   // Each file the agent saves shows at once in the candidate pane. The main checkout does not change.
   appendFileSync(join(work.path, stylesheet), rule);
-  await expect.poll(() => color('Field Quest current'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
-  expect(await color('Field Quest previous')).toBe(before);
+  await expect.poll(() => fontStyle('Field Quest current'), { timeout: 15_000 }).toBe(desired);
+  expect(await fontStyle('Field Quest previous')).toBe(before);
   expect(repository.git('status', '--porcelain')).toBe('');
 
   // The report freezes the worktree as the candidate. The board opens Compare on it by itself.
   await row.getByRole('button', { name: 'Watch' }).click();
   await expect(page.getByRole('group', { name: 'Compare' })).toHaveCount(0);
-  await sendQueueOperation(repository.url, { type: 'reportBatch', ref, token: work.token, note: 'The introduction is red.' });
+  await sendQueueOperation(repository.url, { type: 'reportBatch', ref, token: work.token, note: `The introduction font style is ${desired}.` });
   await expect(row).toContainText('ready to accept');
   await expect(page.getByRole('group', { name: 'Compare' })).toBeVisible();
-  await expect(row).toContainText('The introduction is red.');
+  await expect(row).toContainText(`The introduction font style is ${desired}.`);
   await expect(row.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => color('Field Quest current').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
+  await expect.poll(() => fontStyle('Field Quest current').catch(() => ''), { timeout: 60_000 }).toBe(desired);
   // Accept is a save: the spinner while the queue commits, then a green check, then the row goes.
   const accept = row.getByRole('button', { name: 'Accept and commit' });
   await expect(accept).toHaveAttribute('data-state', 'idle');
@@ -145,9 +146,17 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await expect(row).toHaveCount(0);
   expect(repository.git('log', '-1', '--format=%B')).toContain(`Review batch (note, variant/club-web/field-quest): 1 request for field-quest`);
   expect(repository.git('show', '--name-only', '--format=', 'HEAD')).toBe(stylesheet);
-  await expect.poll(() => color('Field Quest'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
-  await page.getByRole('button', { name: 'Select element' }).click();
-  await intro('Field Quest').click({ force: true });
-  await waitForSettled(page);
-  await expect(page.getByRole('button', { name: 'Select element' })).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => fontStyle('Field Quest'), { timeout: 15_000 }).toBe(desired);
+  const paragraph = intro('Field Quest');
+  const picker = page.locator('button[aria-keyshortcuts]');
+  for (const method of ['shortcut', 'button']) {
+    if (method === 'shortcut') await page.keyboard.press('Meta+Shift+C');
+    else await picker.click();
+    await expect(picker).toHaveAttribute('aria-pressed', 'true');
+    await paragraph.click({ force: true });
+    await waitForSettled(page);
+    await expect(picker).toHaveAttribute('aria-pressed', 'false');
+    await expect(paragraph).toHaveAttribute('data-review-selected', '');
+    await expect(paragraph).toHaveCSS('outline-style', 'solid');
+  }
 });

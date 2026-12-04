@@ -308,7 +308,19 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       if (layer.isConnected && !config.picking) showLayer(link.linked ? 'remove' : available ? 'add' : 'none');
     };
 
-    let previousSelection: string | undefined;
+    // A render can replace the selected nodes while the selector stays the same.
+    const showSelection = () => {
+      const targets = new Set(config.selected && pathOf(win) === config.selectedPath
+        ? doc.querySelectorAll(config.selected) : []);
+      const mark = 'data-review-selected';
+      for (const node of doc.querySelectorAll(`[${mark}]`)) {
+        if (!targets.has(node)) node.removeAttribute(mark);
+      }
+      const value = config.selectedAdditional ? 'additional' : '';
+      for (const node of targets) {
+        if (node.getAttribute(mark) !== value) node.setAttribute(mark, value);
+      }
+    };
     let previousForced: string | undefined;
     apply = () => {
       ensureStateTwins(doc);
@@ -316,14 +328,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
       showDrafts();
       showLayer(config.path === null ? null : config.picking ? 'pick' : config.link ? (config.link.linked ? 'remove' : 'add') : null);
       if (!config.picking && !config.link) clearMarks(doc, 'data-review-hover');
-      const selection = JSON.stringify([config.selected, config.selectedAdditional, config.selectedPath, pathOf(win)]);
-      if (previousSelection !== selection) {
-        previousSelection = selection;
-        clearMarks(doc, 'data-review-selected');
-        if (config.selected && pathOf(win) === config.selectedPath) {
-          doc.querySelectorAll(config.selected).forEach(node => node.setAttribute('data-review-selected', config.selectedAdditional ? 'additional' : ''));
-        }
-      }
+      showSelection();
       const forced = config.forced && pathOf(win) === config.selectedPath ? config.forced : null;
       if (previousForced !== JSON.stringify(forced)) {
         previousForced = JSON.stringify(forced);
@@ -395,6 +400,7 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
 
     const observer = new MutationObserver(() => {
       check();
+      showSelection();
       showDrafts();
       checkLink();
     });
