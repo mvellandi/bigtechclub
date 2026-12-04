@@ -115,15 +115,15 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
 
   await row.locator('summary').first().click();
   await row.getByRole('button', { name: 'Watch' }).click();
-  await expect(intro('Field Quest agent result')).toBeVisible({ timeout: 60_000 });
+  await expect(intro('Field Quest previous')).toBeVisible({ timeout: 60_000 });
   const before = await color('Field Quest current');
-  expect(await color('Field Quest agent result')).toBe(before);
+  expect(await color('Field Quest previous')).toBe(before);
   expect(await padding('Field Quest current')).toBe('40px');
-  expect(await padding('Field Quest agent result')).toBe('40px');
+  expect(await padding('Field Quest previous')).toBe('40px');
 
   // Each file the agent saves shows at once in the candidate pane. The main checkout does not change.
   appendFileSync(join(work.path, stylesheet), rule);
-  await expect.poll(() => color('Field Quest agent result'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
+  await expect.poll(() => color('Field Quest previous'), { timeout: 15_000 }).toBe('rgb(200, 0, 0)');
   expect(await color('Field Quest current')).toBe(before);
   expect(repository.git('status', '--porcelain')).toBe('');
 
@@ -135,7 +135,7 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await expect(page.getByRole('group', { name: 'Compare' })).toBeVisible();
   await expect(row).toContainText('The introduction is red.');
   await expect(row.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => color('Field Quest agent result').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
+  await expect.poll(() => color('Field Quest previous').catch(() => ''), { timeout: 60_000 }).toBe('rgb(200, 0, 0)');
   // Accept is a save: the spinner while the queue commits, then a green check, then the row goes.
   const accept = row.getByRole('button', { name: 'Accept and commit' });
   await expect(accept).toHaveAttribute('data-state', 'idle');

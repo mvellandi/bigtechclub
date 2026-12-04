@@ -274,7 +274,7 @@ function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: 
       })).on('click', Message.CompareClosed()).children(icon(h, X, { size: 16 }))),
     ),
     pane('base', 'current', origin, model.viewedCommit),
-    pane('candidate', 'agent result', compare.path && origin + compare.path.slice(1), compare.candidate),
+    pane('candidate', 'previous', compare.path && origin + compare.path.slice(1), compare.candidate),
   ];
 }
 
