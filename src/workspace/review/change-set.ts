@@ -133,8 +133,10 @@ export const changeKind = (change: Pick<Change, 'style' | 'text'>) => change.sty
 /** The scope of a text change. Text applies at every width and in every interaction state. */
 export const textScope = (scope: Scope): Scope => ({ ...scope, media: '', interaction: 'base' });
 
-export const changeKey = (change: Pick<Change, 'app' | 'variant' | 'element' | 'scope' | 'style' | 'text'>) =>
-  [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, changeKind(change)].join('|');
+/** A style or text draft is unique per element, scope, and kind: a new value replaces it. Each note is its own draft. */
+export const changeKey = (change: Pick<Change, 'id' | 'app' | 'variant' | 'element' | 'scope' | 'style' | 'text'>) =>
+  [change.app, change.variant, change.element.selector, change.scope.media, change.scope.interaction, changeKind(change),
+    ...(changeKind(change) === '#note' ? [change.id] : [])].join('|');
 
 /** The text drafts that a variant's preview shows. */
 export function textDrafts(changes: readonly Change[], app: string, variant: string) {

@@ -148,12 +148,12 @@ export function navigate(model: Board, path: string, lead: string | null): Board
 }
 
 /** The change of this kind to the target in the scope. `kind` is a CSS property, `#text`, or null for the note. */
-export function findChange(model: Board, target: Selected, scope: Scope, kind: string | null) {
+export function findChange(model: Board, target: Selected, scope: Scope, kind: string) {
   const selector = selectorFor(target.identity, scope.instances);
   const { media, interaction } = kind === '#text' ? textScope(scope) : scope;
   return model.changes.find(change => change.app === model.app && change.variant === target.variant
     && change.element.selector === selector && change.scope.media === media
-    && change.scope.interaction === interaction && changeKind(change) === (kind ?? '#note'));
+    && change.scope.interaction === interaction && changeKind(change) === kind);
 }
 
 /** The selection's source values and mixed properties in the scope's interaction state. */
@@ -188,7 +188,7 @@ export function select(model: Board, variant: string, selection: typeof Selectio
   const nextScope = selection.states.some(state => state.interaction === chosen.interaction) ? chosen : { ...chosen, interaction: 'base' as const };
   return {
     ...model, selected, linked: [], linkAll: false, linkToken: model.linkToken + 1, unlinkable: [], scope: nextScope, picking: false, status: '', request: null,
-    note: findChange(model, selected, nextScope, null)?.note ?? '',
+    note: '',
   };
 }
 

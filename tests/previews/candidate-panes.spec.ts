@@ -5,7 +5,7 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sendQueueOperation } from '../../src/workspace/review/queue/client';
-import type { AgentWork, QueueView } from '../../src/workspace/review/queue/protocol';
+import { queueChangedEvent, type AgentWork, type QueueView } from '../../src/workspace/review/queue/protocol';
 import { expect, test, waitForSettled } from '../support/browser';
 import { temporaryRepository, type TemporaryRepository } from '../support/temporary-repository';
 
@@ -63,6 +63,13 @@ test('Save commits the style and text edits at once; the frames show the drafts 
 });
 
 test('A note goes to an agent: A links its session, Watch shows its worktree live, and the check commits the result', async ({ page }) => {
+  // The page loses the dev server's queue event, as a preview tab does after a server restart. Hot updates still
+  // arrive. The board must see each queue change by polling while the batch waits.
+  await page.routeWebSocket(/^ws:\/\/[^/]+\/\?token=/, ws => {
+    const server = ws.connectToServer();
+    server.onMessage(message => { if (!String(message).includes(queueChangedEvent)) ws.send(message); });
+    ws.onMessage(message => server.send(message));
+  });
   await page.goto(`${repository.url}/review/?variants=field-quest,pocket-atlas&width=390&path=/book`);
   const frame = (title: string) => page.frameLocator(`iframe[title="${title} at 390 px"]`);
   const intro = (title: string) => frame(title).locator('.page-heading p.intro').first();
@@ -80,6 +87,9 @@ test('A note goes to an agent: A links its session, Watch shows its worktree liv
   await page.getByLabel('Note').fill(note);
   await page.getByRole('button', { name: 'Save note' }).click();
   await waitForSettled(page);
+  // The box clears for the next note.
+  await expect(page.getByLabel('Note')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Save note' })).toBeDisabled();
   const row = page.locator('.changes .row').filter({ hasText: note });
   await row.getByRole('button', { name: 'Send to the agent' }).click();
   await waitForSettled(page);

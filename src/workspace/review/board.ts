@@ -1,4 +1,4 @@
-import { Command, Component, Head, Mount } from 'effect/ui';
+import { Command, Component, Head, Mount, Subscription } from 'effect/ui';
 import { BrowserHost, Html, HtmlSubscription } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
 import { Monitor, Smartphone, Tablet, X } from 'lucide';
@@ -189,6 +189,9 @@ const measure = Mount.makeStream('MeasureReviewFrames', {}, (node: HTMLDivElemen
   )),
 );
 
+const waitingStatuses = new Set(['queued', 'claimed', 'accepting', 'prepared']);
+const waiting = (model: Board) => model.queue?.batches.some(batch => waitingStatuses.has(batch.status)) ?? false;
+
 function locationOf({ app, variants, width, path, scenario, inspector, layer }: Board) {
   return { app, variants, width, path, scenario, inspector, layer };
 }
@@ -301,6 +304,9 @@ const ReviewBoard = Html.component({
   head: () => [Head.title('Review board · Big Tech Club')],
   subscriptions: ({ model }) => [
     HtmlSubscription.onCustomEvent(queueChangedEvent, () => Message.QueueChanged()),
+    // The dev server's event needs a live hot-update connection. A preview tab can lose it, for example after a server
+    // restart without a page reload. So while a batch waits for an agent or a check, the board also asks every 3 s.
+    waiting(model) && Subscription.make('PollReviewQueue', Stream.tick('3 seconds').pipe(Stream.as(Message.QueueChanged()))),
     // Cmd+Shift+C (Ctrl+Shift+C) toggles Select element, as in browser developer tools. Escape ends it.
     HtmlSubscription.shortcuts([
       { key: 'c', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
@@ -400,10 +406,7 @@ const ReviewBoard = Html.component({
       } });
     },
     ClearedSelection: ($) => clearSelection($.model),
-    ScopeChanged: ($, { scope }) => $.evolve({
-      scope,
-      note: $.model.selected ? findChange($.model, $.model.selected, scope, null)?.note ?? '' : '',
-    }),
+    ScopeChanged: ($, { scope }) => $.evolve({ scope }),
     PropertyChanged: ($, { property, value }) => $.run(recordChanges.make({
       changes: targetsOf($.model).map(target => newChange($.model, target, {
         style: { property, before: valuesFor(target, $.model.scope).before[property], after: value.trim() },
@@ -420,18 +423,20 @@ const ReviewBoard = Html.component({
     HintOpened: ($, { id }) => $.evolve({ hint: id }),
     HintClosed: ($, { id }) => $.model.hint === id ? $.evolve({ hint: null }) : $.model,
     NoteEdited: ($, { note }) => $.evolve({ note }),
+    // Each saved note is a new row. The box clears for the next note.
     NoteSaved: ($) => {
       const note = $.model.note.trim();
+      if (!note) return $.model;
       const changes = targetsOf($.model).map(target => newChange($.model, target, { note }));
-      return $.evolve({ status: '' }).run(recordChanges.make({ changes, request: false }));
+      return $.evolve({ note: '', status: '' }).run(recordChanges.make({ changes, request: false }));
     },
     RequestChange: ($) => {
       const { selected, queue, queueBusy } = $.model;
       if (!selected || !queue || queueBusy) return $.model;
       const note = $.model.note.trim();
-      if (note && note !== findChange($.model, selected, $.model.scope, null)?.note) {
+      if (note) {
         const changes = targetsOf($.model).map(target => newChange($.model, target, { note }));
-        return $.evolve({ status: '' }).run(recordChanges.make({ changes, request: true }));
+        return $.evolve({ note: '', status: '' }).run(recordChanges.make({ changes, request: true }));
       }
       const entries = elementDrafts($.model);
       if (!entries.length) return $.evolve({ status: 'Nothing to request yet. Write a note or change a value first.' });

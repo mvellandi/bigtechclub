@@ -328,7 +328,7 @@ function detailsLayer(c: Ctx) {
     h.textarea.attrs({ rows: '2', 'aria-label': 'Note', placeholder: 'Note' }).value(model.note)
       .on('input', ({ value }) => Message.NoteEdited({ note: value })),
     h.div.class('row').children(
-      h.button.attr('type', 'button').on('click', Message.NoteSaved()).children('Save note'),
+      h.button.attr('type', 'button').disabled(!model.note.trim()).on('click', Message.NoteSaved()).children('Save note'),
       h.button.attr('type', 'button').disabled(model.queueBusy || !model.queue).on('click', Message.RequestChange()).children('Request change'),
       h.button.attr('type', 'button').on('click', Message.ClearedSelection()).children('Clear selection'),
     ),

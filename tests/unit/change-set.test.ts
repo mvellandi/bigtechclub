@@ -30,6 +30,13 @@ test('base and hover changes to one property are separate drafts', () => {
   expect(upsertChange([base], hover)).toEqual([base, hover]);
 });
 
+test('a new value replaces a style draft, but each note on one element is its own draft', () => {
+  const first = change('base', 'white');
+  expect(upsertChange([first], { ...change('base', 'red'), id: 'other' })).toEqual([{ ...change('base', 'red'), id: 'base' }]);
+  const note = (id: string, text: string): Change => ({ ...first, id, style: null, note: text });
+  expect(upsertChange([note('a', 'Lighter.')], note('b', 'Bigger.'))).toEqual([note('a', 'Lighter.'), note('b', 'Bigger.')]);
+});
+
 test('a hover draft styles the real and the forced hover state', () => {
   expect(changesCss([change('base', 'white'), change('hover', 'red')]).split('\n')).toEqual([
     'main > div > a.button { background-color: white !important; }',
