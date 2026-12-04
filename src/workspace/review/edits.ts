@@ -32,6 +32,8 @@ export function editInput(model: Board): EditInput | string {
   const { styles, texts, finding } = editsOf(model);
   if (finding) return 'Finding the texts in source. Save again in a moment.';
   if (!styles.length && !texts.length) return 'No edits to save.';
+  const unknown = styles.find(change => !change.element.rule);
+  if (unknown) return `Select ${unknown.element.label} again: this edit is from an older board and has no selector.`;
   const variants = [...new Set([...styles.map(change => change.variant), ...texts.flatMap(group => group.variants)])].sort();
   return {
     app: model.app,

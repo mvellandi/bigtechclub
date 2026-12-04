@@ -13,6 +13,11 @@ const change = (interaction: Change['scope']['interaction'], after: string): Cha
   style: { property: 'background-color', before: 'rgba(0, 0, 0, 0)', after }, text: null, note: null,
 });
 
+test('a change recorded before Save decodes with an empty rule', () => {
+  const { element: { rule: _rule, ...element }, ...rest } = change('base', 'red');
+  expect(Schema.decodeUnknownSync(Change)({ ...rest, element }).element.rule).toBe('');
+});
+
 test('a change recorded before interaction states decodes as a base change', () => {
   const { scope: { interaction: _interaction, ...scope }, ...rest } = change('base', 'red');
   expect(Schema.decodeUnknownSync(Change)({ ...rest, scope }).scope.interaction).toBe('base');

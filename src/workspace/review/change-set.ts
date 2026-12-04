@@ -90,8 +90,11 @@ export const Change = Schema.Struct({
   element: Schema.Struct({
     ...Identity.fields,
     selector: Schema.String,
-    /** The class selector that Save writes to source CSS (selection.ts, ruleFor). */
-    rule: Schema.String,
+    /**
+     * The class selector that Save writes to source CSS (selection.ts, ruleFor). Empty in a record from before
+     * Save: its request still loads, and its style draft must be selected again before Save.
+     */
+    rule: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))),
     text: Schema.String,
     source: Schema.NullOr(Source),
     state: Schema.NullOr(State),
