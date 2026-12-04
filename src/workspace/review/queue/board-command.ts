@@ -69,9 +69,9 @@ function holds(request: RequestRecord, change: Change) {
  * Drafts that are not in a request. A submitted draft stays with its request until the reviewer
  * edits it, or chooses Edit and resubmit on the request.
  */
-export function unsubmitted(changes: readonly Change[], queue: QueueView | null, includeBatches = false) {
+export function unsubmitted(changes: readonly Change[], queue: QueueView | null) {
   const held = queue?.requests.filter(request => request.status !== 'superseded') ?? [];
-  const batches = includeBatches ? [] : queue?.batches ?? [];
+  const batches = queue?.batches ?? [];
   return changes.filter(change => !held.some(request => holds(request, change)) && !batches.some(batch => inBatch(batch, change)));
 }
 

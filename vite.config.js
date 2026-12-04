@@ -11,6 +11,8 @@ const candidate = process.env.BIGTECHCLUB_CANDIDATE === '1';
 
 export default defineConfig(async ({ command, isPreview }) => ({
   base: './',
+  // The review queue CLI and the agents use port 5173. A second server must fail, not move to another port.
+  server: { port: 5173, strictPort: true },
   // Starts the Effect UI DevTools MCP server during `vite dev` only. The bridge mounts the overlay.
   plugins: [
     tailwindcss(), emailExports(), !candidate && DevToolsVite.plugin({ overlay: false, hot: false }),

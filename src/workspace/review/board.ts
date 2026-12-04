@@ -675,9 +675,9 @@ const ReviewBoard = Html.component({
                     title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
                     config: {
                       path: hasRoute ? path : null,
-                      css: model.showChanges ? changesCss(unsubmitted(model.changes, model.queue).filter(change => change.app === app && change.variant === group.id)) : '',
-                      // Text drafts in an open batch stay visible until the batch closes.
-                      texts: model.showChanges ? textDrafts(unsubmitted(model.changes, model.queue, true), app, group.id) : [],
+                      // Submitted drafts stay visible until their request closes: the frames show the intended design.
+                      css: model.showChanges ? changesCss(model.changes.filter(change => change.app === app && change.variant === group.id)) : '',
+                      texts: model.showChanges ? textDrafts(model.changes, app, group.id) : [],
                       picking: picking && focused,
                       link: linkable ? {
                         selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), text: selected.ownText,

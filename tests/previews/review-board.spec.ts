@@ -466,6 +466,8 @@ test('a revised phone draft replaces its queued request, and Send to agent puts 
   await page.goto(board + '&path=/members');
   await phoneDraft(page, '27px');
   await submitDraft(page, 1);
+  // The frame keeps showing the submitted draft until its request closes.
+  expect(await style(frame(page, 'Field Quest'), mina, 'padding-top')).toBe('27px');
   const [first] = queued(base);
   expect(first.submission.changes).toHaveLength(1);
   expect(first.submission.changes[0]).toMatchObject({
