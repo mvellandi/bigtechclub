@@ -181,7 +181,7 @@ test('Focus shows the keyboard focus ring, without the selection outline, and ed
   expect(await link.evaluate(node => node.matches(':focus'))).toBe(false);
   expect(await ring()).toBe(keyboardRing);
   const focusRing = inspector.getByRole('region', { name: 'Focus ring' });
-  await focusRing.getByLabel('Focus ring color').fill('#00ff00');
+  await focusRing.getByLabel('Focus ring color', { exact: true }).fill('#00ff00');
   await waitForSettled(page);
   await expect.poll(ring).toBe('solid 2px rgb(0, 255, 0)');
   await expect(await edits(page, 'Pocket Atlas')).toContainText('focus');
@@ -219,4 +219,41 @@ test('Pressed shows the active state together with hover, and only elements that
   await waitForSettled(page);
   await expect(states).toHaveCount(0);
   expect(await link.evaluate(node => node.hasAttribute('data-review-force-active'))).toBe(false);
+});
+
+test('a color can come from the theme by name, and only names that every selected variant has are offered', async ({ page }) => {
+  await page.goto(board + '&path=/members');
+  const heading = (variant: string) => page.frameLocator(`iframe[title="${variant} at 390 px"]`).getByRole('heading', { name: 'Member directory' });
+  const color = (variant: string) => heading(variant).evaluate(node => getComputedStyle(node).color);
+  const inspector = page.getByRole('region', { name: 'Inspector' });
+  const theme = inspector.getByRole('combobox', { name: 'Text color from the theme' });
+  await page.getByRole('button', { name: 'Select element' }).click();
+  await heading('Field Quest').click({ force: true });
+  await waitForSettled(page);
+
+  // The variant's own colors come first.
+  await theme.click();
+  await expect(page.getByRole('option').first()).toHaveText(/^quest-/);
+  await page.getByRole('option', { name: 'quest-coral' }).click();
+  await waitForSettled(page);
+  await expect.poll(() => color('Field Quest')).toBe('rgb(255, 152, 119)');
+  await expect(inspector.getByRole('region', { name: 'Text', exact: true })).toContainText('quest-coral');
+  await expect(inspector.getByLabel('Text color', { exact: true })).toHaveValue('#ff9877');
+  await expect(await edits(page, 'Field Quest')).toContainText('var(--quest-coral)');
+
+  await inspector.getByRole('button', { name: 'All variants' }).click();
+  await waitForSettled(page);
+  await theme.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option', { name: 'primary', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'quest-coral' })).toHaveCount(0);
+  await page.getByRole('option', { name: 'primary', exact: true }).click();
+  await waitForSettled(page);
+  await expect.poll(() => color('Pocket Atlas')).toBe('rgb(40, 103, 73)');
+  expect(await color('Field Quest')).toBe('rgb(40, 103, 73)');
+
+  // The Field list suggests the same names.
+  await page.getByLabel('Panel design').selectOption('Field list');
+  await expect(page.getByRole('combobox', { name: 'Color', exact: true })).toHaveValue('var(--primary)');
+  await expect(page.locator('#review-options-color option[value="var(--primary)"]')).toHaveCount(1);
 });

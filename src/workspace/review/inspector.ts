@@ -4,6 +4,8 @@ import { Schema } from 'effect';
 import { findChange, interactionsOf, valuesFor, type Board, type Selected } from './board-state';
 import { Message } from './board-message';
 import { Interaction, interactionLabel, mediaOptions } from './change-set';
+import { colorValue } from './controls/named-colors';
+import { sharedColors } from './controls/theme-colors';
 import { propertyGroups } from './properties';
 import { selectorFor } from './selection';
 import { textField } from './text-field';
@@ -56,6 +58,7 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
   const { scope } = model;
   const { identity, routeId, viewport, source, state } = selected;
   const selectedSelector = selectorFor(identity, 'one');
+  const colors = sharedColors(model).map(color => colorValue(color.name));
   return h.section.class('inspector').attr('aria-label', 'Inspector').children(
     h.nav.class('crumbs').attr('aria-label', 'Element path').children(
       selected.crumbs.map(crumb => h.button.key(crumb.selector).attrs({
@@ -111,7 +114,7 @@ export function inspector(h: Html.H<Message>, model: Board, selected: Selected, 
         const before = valuesFor(selected, scope).before[property.name];
         return PropertyRow(h, {
           key: `${selectorFor(identity, scope.instances)}|${scope.media}|${scope.interaction}|${property.name}`,
-          props: { property: property.name, label: property.label, options: property.options ?? [],
+          props: { property: property.name, label: property.label, options: property.options ?? (/(^|-)color$/.test(property.name) ? colors : []),
             before, value: change?.style?.after ?? before, changed: Boolean(change) },
           onEmit: { Committed: ({ value }) => Message.PropertyChanged({ property: property.name, value }) },
         });

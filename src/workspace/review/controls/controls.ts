@@ -9,6 +9,8 @@ import { icon } from '../../../ui/icon';
 import { findChange, valuesFor, type Board, type Selected } from '../board-state';
 import { Message } from '../board-message';
 import { positions, type Position, type Style } from './css';
+import { colorValue, resolveColor } from './named-colors';
+import { ThemeColorSelect, sharedColors } from './theme-colors';
 
 export interface Ctx { h: Html.H<Message>; model: Board; selected: Selected }
 type ControlCtx = Pick<Ctx, 'h' | 'model'>;
@@ -169,12 +171,22 @@ export function optionalSection(c: Ctx, options: {
   );
 }
 
-/** A color swatch that opens the system color picker, and the hex value. */
-export function colorInput(c: Ctx, options: { id: string; label: string; hex: string | null; mixed?: boolean; styles: (hex: string) => Style[] }) {
+/** A color swatch that opens the system color picker, the hex value or theme color name, and the theme's colors. */
+export function colorInput(c: Ctx, options: { id: string; label: string; property: string }) {
   const { h } = c;
-  return h.label.class('color').children(
-    h.input.attrs({ type: 'color', 'aria-label': options.label }).value(options.hex ?? '#000000')
-      .on('input', ({ value }) => set(options.styles(value))),
-    h.code(options.mixed ? 'Mixed' : options.hex ?? '—'),
+  const { id, label, property } = options;
+  const { value, mixed } = read(c, property);
+  const colors = sharedColors(c.model);
+  const { name, hex } = resolveColor(value, colors);
+  return h.span.class('color-field').children(
+    h.label.class('color').children(
+      h.input.attrs({ type: 'color', 'aria-label': label }).value(hex ?? '#000000')
+        .on('input', ({ value }) => set([{ property, value }])),
+      h.code(mixed ? 'Mixed' : name ?? hex ?? '—'),
+    ),
+    colors.length > 0 && ThemeColorSelect(h, {
+      key: `theme:${id}`, props: { label: `${label} from the theme`, value: mixed ? null : name, colors },
+      onEmit: { Chosen: ({ name }) => set([{ property, value: colorValue(name) }]) },
+    }),
   );
 }

@@ -553,7 +553,7 @@ test('Base and Hover drafts of one property stay separate edits and reopen in th
   await waitForSettled(page);
   expect(await realHover()).toBe(false);
   expect(await background()).toBe(hovered);
-  await fill.getByLabel('Fill color').fill('#ff0000');
+  await fill.getByLabel('Fill color', { exact: true }).fill('#ff0000');
   await waitForSettled(page);
   await expect.poll(background).toBe('rgb(255, 0, 0)');
 
@@ -585,12 +585,12 @@ test('Base and Hover drafts of one property stay separate edits and reopen in th
   await reopened.locator('li').filter({ hasText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
   await waitForSettled(page);
   await expect(states.getByRole('button', { name: 'Hover' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(fill.getByLabel('Fill color')).toHaveValue('#ff0000');
+  await expect(fill.getByLabel('Fill color', { exact: true })).toHaveValue('#ff0000');
   await expect.poll(background).toBe('rgb(255, 0, 0)');
   await reopened.locator('li').filter({ hasNotText: 'hover' }).getByRole('button', { name: 'main › a.button', exact: true }).click();
   await waitForSettled(page);
   await expect(states.getByRole('button', { name: 'Base' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(fill.getByLabel('Fill color')).toHaveValue('#ffffff');
+  await expect(fill.getByLabel('Fill color', { exact: true })).toHaveValue('#ffffff');
   await expect.poll(background).toBe('rgb(255, 255, 255)');
 });
 
@@ -633,7 +633,7 @@ test('an element in the Archive tab records its declared state, reopens it, and 
   await pick(archiveHeading);
   await expect(shownIn).toHaveText('Shows in Archive tab');
 
-  await inspector.getByLabel('Text color').fill('#ff0000');
+  await inspector.getByLabel('Text color', { exact: true }).fill('#ff0000');
   await waitForSettled(page);
   const color = () => archiveHeading.evaluate(node => getComputedStyle(node).color);
   await expect.poll(color).toBe('rgb(255, 0, 0)');

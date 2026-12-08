@@ -38,7 +38,7 @@ test('Save commits the style and text edits at once; the frames show the drafts 
   await waitForSettled(page);
   await page.goto(url(6));
   await select();
-  await inspector.getByLabel('Text color').fill('#087d2f');
+  await inspector.getByLabel('Text color', { exact: true }).fill('#087d2f');
   await waitForSettled(page);
   await expect.poll(() => color('Field Quest')).toBe('rgb(8, 125, 47)');
   await expect(intro('Pocket Atlas')).toHaveText(after);
@@ -62,7 +62,7 @@ test('Save commits the style and text edits at once; the frames show the drafts 
   await expect(intro('Pocket Atlas')).toHaveText(after, { timeout: 15_000 });
   await expect.poll(() => color('Field Quest'), { timeout: 15_000 }).toBe('rgb(8, 125, 47)');
   // The selection stays. The inspector reads the element's values again from the committed source.
-  await expect(inspector.getByLabel('Text color')).toHaveValue('#087d2f');
+  await expect(inspector.getByLabel('Text color', { exact: true })).toHaveValue('#087d2f');
   await page.getByLabel('Show changes in previews').count().then(count => expect(count).toBe(0));
 });
 
@@ -179,14 +179,16 @@ test('On the Map, Save reaches the tile, and an agent result waits while a page 
   });
   await page.mouse.click(point.x, point.y);
   await waitForSettled(page);
-  await page.getByRole('textbox', { name: 'Color', exact: true }).fill('rgb(9, 99, 49)');
-  await expect.poll(color).toBe('rgb(9, 99, 49)');
+  await page.getByRole('combobox', { name: 'Color', exact: true }).fill('var(--quest-coral)');
+  await expect.poll(color).toBe('rgb(255, 152, 119)');
   const edits = page.getByRole('group', { name: 'Edits' });
   await edits.getByRole('button', { name: 'Save edits' }).click();
   await expect(edits.getByRole('button', { name: 'Saved' })).toBeVisible({ timeout: 60_000 });
   await expect(edits).toHaveCount(0);
   expect(repository.git('log', '-1', '--format=%s')).toBe('Review edits (field-quest): 1 style, 0 text');
-  await expect.poll(color, { timeout: 15_000 }).toBe('rgb(9, 99, 49)');
+  // A theme color stays a name in the source.
+  expect(repository.git('show', 'HEAD:src/club-web/variants/field-quest/edits.css')).toContain('color: var(--quest-coral)');
+  await expect.poll(color, { timeout: 15_000 }).toBe('rgb(255, 152, 119)');
 
   const note = 'Make the heading calmer.';
   await page.getByLabel('Note').fill(note);

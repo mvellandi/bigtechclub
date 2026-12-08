@@ -207,20 +207,14 @@ function appearanceLayer(c: Ctx) {
       id: 'fill', title: 'Fill', present: hasFill,
       add: [{ property: 'background-color', value: '#ffffff' }],
       remove: [{ property: 'background-color', value: 'transparent' }],
-      children: () => colorInput(c, {
-        id: 'fill', label: 'Fill color', hex: colorOf(fill.value)?.hex ?? null, mixed: fill.mixed,
-        styles: hex => [{ property: 'background-color', value: hex }],
-      }),
+      children: () => colorInput(c, { id: 'fill', label: 'Fill color', property: 'background-color' }),
     }),
     optionalSection(c, {
       id: 'border', title: 'Border', present: hasBorder,
       add: [{ property: 'border-style', value: 'solid' }, { property: 'border-width', value: '1px' }],
       remove: [{ property: 'border-style', value: 'none' }],
       children: () => h.div.class('row').children(
-        colorInput(c, {
-          id: 'border', label: 'Border color', hex: colorOf(borderColor.value)?.hex ?? null, mixed: borderColor.mixed,
-          styles: hex => [{ property: 'border-color', value: hex }],
-        }),
+        colorInput(c, { id: 'border', label: 'Border color', property: 'border-color' }),
         numberInput(c, {
           id: 'border-width', label: 'Border width', icon: Square, value: pixels(borderWidth.value) ?? 0,
           mixed: borderWidth.mixed, min: 0, unit: 'px', styles: value => [{ property: 'border-width', value: px(value) }],
@@ -245,10 +239,7 @@ function outlineSection(c: Ctx) {
     remove: [{ property: 'outline-style', value: 'none' }],
     children: () => [
       h.div.class('row').children(
-        colorInput(c, {
-          id: 'outline', label: 'Focus ring color', hex: colorOf(color.value)?.hex ?? null, mixed: color.mixed,
-          styles: hex => [{ property: 'outline-color', value: hex }],
-        }),
+        colorInput(c, { id: 'outline', label: 'Focus ring color', property: 'outline-color' }),
         numberInput(c, {
           id: 'outline-width', label: 'Focus ring width', icon: Square, value: pixels(width.value) ?? 0,
           mixed: width.mixed, min: 0, unit: 'px', styles: value => [{ property: 'outline-width', value: px(value) }],
@@ -295,10 +286,7 @@ function textLayer(c: Ctx) {
       }),
     ),
     h.div.class('row').children(
-      colorInput(c, {
-        id: 'color', label: 'Text color', hex: colorOf(color.value)?.hex ?? null, mixed: color.mixed,
-        styles: hex => [{ property: 'color', value: hex }],
-      }),
+      colorInput(c, { id: 'color', label: 'Text color', property: 'color' }),
       iconChoices(c, {
         id: 'text-align', label: 'Text alignment', value: align.mixed ? null : normalize(align.value),
         choices: [

@@ -6,6 +6,7 @@ import { availableStates, ensureStateTwins, setState } from './state-twins';
 import { startStep, stateOf, stepDone } from './state-steps';
 import { ownTextNode, showTexts, sourceText } from './text-drafts';
 import { StateAction, StateStep } from '../manifest';
+import { NamedColor, namedColors } from './controls/named-colors';
 import { editableProperties } from './properties';
 import { readReviewCommit } from './queue/client';
 import { Commit } from './queue/protocol';
@@ -51,6 +52,8 @@ export const Selection = Schema.Struct({
   /** The element's own text without drafts, when it has exactly one text node. The Text field edits it. */
   ownText: Schema.NullOr(Schema.String),
   parent: Schema.NullOr(Schema.Struct({ display: Schema.String, direction: Schema.String })),
+  /** The named colors that apply to the element (controls/theme-colors.ts). */
+  colors: Schema.Array(NamedColor),
   crumbs: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String })),
   /** The component state that shows the element, found through accessible roles, or null. */
   context: Schema.NullOr(StateStep),
@@ -204,6 +207,7 @@ function selectionOf(element: Element): typeof Selection.Type {
     textual: [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()),
     ownText: ownNode ? sourceText(ownNode) : null,
     parent,
+    colors: namedColors(element),
     crumbs: ancestry(element).map(node => ({ selector: selectorFor(identify(node), 'one'), label: describe(node) })),
     context: stateOf(element),
   };
