@@ -29,3 +29,7 @@ export function memberPreviews(): VariantPreview[] {
     { label: 'Long member profile', path, scenario: longProfileScenario },
   ];
 }
+
+/** The other main pages of the site, in menu order around the directory. */
+export const bookPreview: VariantPreview = { label: 'Book', path: '/book' };
+export const programPreviews: VariantPreview[] = [{ label: 'Live', path: '/live' }, { label: 'Mission', path: '/mission' }];

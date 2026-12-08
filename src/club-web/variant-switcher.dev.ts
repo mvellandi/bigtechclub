@@ -1,7 +1,7 @@
 import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Effect, Schema } from 'effect';
-import { directoryScenarioName } from './directory-previews';
+import { directoryScenarioName } from './named-previews';
 import { defaultVariant } from './default';
 import { matchClubRoute } from './route-definitions';
 import { variants } from './variants.dev';
