@@ -1,32 +1,30 @@
 import { Command, Component, Head, Mount, Subscription } from 'effect/ui';
 import { BrowserHost, Html, HtmlSubscription } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
-import { Monitor, Smartphone, Tablet, X } from 'lucide';
-import { icon } from '../../ui/icon';
+import { Monitor, Smartphone, Tablet } from 'lucide';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
-  Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor, frameUrl,
-  addLinked, initialGroupIds, keepFocused, locationFields, navigate, readBoard, restyled, routeFocus, select, targetsOf, toggleLinked, valuesFor,
+  Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor,
+  addLinked, initialGroupIds, keepFocused, locationFields, navigate, readBoard, restyled, select, targetsOf, toggleLinked, valuesFor,
   type Selected,
 } from './board-state';
 import {
-  Change, changeKey, changesCss, loadChanges, saveChanges, textDrafts, textGroups, textScope, upsertChange,
+  Change, changeKey, loadChanges, saveChanges, textGroups, textScope, upsertChange,
 } from './change-set';
 import { changesView } from './changes-view';
+import { comparePanes, variantFrames } from './compare-view';
 import { editInput } from './edits';
-import { iconChoices, tip } from './controls/controls';
+import { iconChoices } from './controls/controls';
 import { inspector } from './inspector';
 import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
-import { PreviewFrame } from './preview-frame';
 import { selectorFor } from './selection';
-import { batchStatus, closedBatchStatuses, currentRequest, editBatchOf, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
+import { closedBatchStatuses, currentRequest, editBatchOf, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
-import { BatchRecord, CandidateView, Commit, Reference, TextEdit, TextOption, changeKind, queueChangedEvent, type QueueView } from './queue/protocol';
+import { BatchRecord, CandidateView, Commit, Reference, TextOption, changeKind, queueChangedEvent, type QueueView } from './queue/protocol';
 import './board.css';
 
-const heights = { 390: 844, 768: 1024, 1280: 800 };
 const widthDevices = {
   390: { name: 'Phone', icon: Smartphone },
   768: { name: 'Tablet', icon: Tablet },
@@ -230,52 +228,6 @@ function designSwitch(h: Html.H<Message>, model: Board) {
       ).children(design.layers.map((layer, index) => h.option.attrs({ value: String(index), title: layer.question }).children(`${index} · ${layer.name}`)))),
     ],
   );
-}
-
-type Compare = NonNullable<Board['compare']>;
-
-/**
- * The accepted base and the batch's candidate of one variant, side by side, both with the open edits. Each pane has its own
- * source: the board's dev server, and the candidate's dev server behind `compare.path`. Navigation in either pane
- * moves the board's path, so both panes show the same page.
- */
-function comparePanes(h: Html.H<Message>, model: Board, compare: Compare, size: { base: string; width: number; height: number; scale: number }) {
-  const { base: origin, width, height, scale } = size;
-  const groups = appFor(model.app).groups;
-  const group = groups.find(entry => entry.id === compare.variant) ?? groups[0];
-  const path = !group.routeAt || group.routeAt(model.path) !== undefined ? model.path : '/';
-  // Both panes show the open edits, so the only difference between them is the agent's change.
-  const config = {
-    path, css: changesCss(model.changes.filter(change => change.app === model.app && change.variant === group.id)),
-    texts: textDrafts(model.changes, model.app, group.id), picking: false, link: null, selected: null, selectedAdditional: false, selectedPath: null, forced: null, request: null,
-  };
-  const pane = (side: 'base' | 'candidate', label: string, base: string | null, commit: string | null) => {
-    const src = base && frameUrl(base, group.entry, model.scenario, path);
-    return h.figure.key(side).class('frame').children(
-      h.figcaption(
-        h.strong(group.name, h.span.class('standby-tag').children(' · ' + label)),
-        src && h.a.attrs({ href: src, target: '_blank', rel: 'noreferrer' }).children('Open in tab'),
-      ),
-      h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
-        src ? PreviewFrame(h, {
-          key: `${side}:${group.id}:${width}:${model.scenario}:${commit ?? ''}`,
-          props: { title: `${group.name} ${label} at ${width} px`, src, width, height, scale, inert: false, config },
-          onEmit: event => Message.CompareFrame({ variant: group.id, event }),
-        }) : h.p.class('compare-status').attr('role', 'status').children(compare.error ?? 'Starting the candidate preview…'),
-      ),
-    );
-  };
-  return [
-    h.div.class('compare-bar').attrs({ role: 'group', 'aria-label': 'Compare' }).children(
-      h.label('Variant', h.select.value(group.id).on('change', ({ value }) => Message.CompareVariantChosen({ variant: value }))
-        .children(groups.map(entry => h.option.attr('value', entry.id).children(entry.name)))),
-      tip({ h, model }, 'compare:close', 'Close comparison', tooltip => tooltip.trigger(h.button.class('icon-button').attrs({
-        type: 'button', 'aria-label': 'Close comparison',
-      })).on('click', Message.CompareClosed()).children(icon(h, X, { size: 16 }))),
-    ),
-    pane('base', 'previous', origin, model.viewedCommit),
-    pane('candidate', 'current', compare.path && origin + compare.path.slice(1), compare.candidate),
-  ];
 }
 
 const ReviewBoard = Html.component({
@@ -597,15 +549,9 @@ const ReviewBoard = Html.component({
     Status: ($, { status }) => $.evolve({ status }),
   },
   view: (h, model) => {
-    const { app, variants, width, path, scenario, lastShared, picking, selected, request } = model;
+    const { app, variants, width, path, scenario, picking, selected, compare } = model;
     const groups = activeGroups(model);
-    const routed = routeFocus(groups, path, model.lead);
     const focus = focusFor(model, groups);
-    const { compare } = model;
-    const columns = compare ? 2 : Math.max(groups.length, 1);
-    const available = model.columnWidth ? (model.columnWidth - (columns - 1) * 16) / columns : width;
-    const scale = Math.min(1, Math.max(0, available / width));
-    const height = heights[width];
     const focusNames = groups.filter(group => focus.includes(group.id)).map(group => group.name);
     const targets = targetsOf(model);
     const variantName = new Intl.ListFormat('en').format(targets.map(target => groups.find(group => group.id === target.variant)?.name ?? target.variant));
@@ -647,69 +593,7 @@ const ReviewBoard = Html.component({
       ),
       h.div.class('board-body').children(
         h.div.class('frames').onMount(measure().pipe(Mount.map(width => Message.Resized({ width })))).children(
-          compare ? comparePanes(h, model, compare, { base: h.props.base, width, height, scale }) : groups.map(group => {
-            const focused = focus.includes(group.id);
-            const hasRoute = routed.includes(group.id);
-            const src = frameUrl(h.props.base, group.entry, scenario, hasRoute ? path : lastShared);
-            const returnPath = lastShared !== path ? lastShared : '/';
-            const target = targets.find(entry => entry.variant === group.id);
-            const targetSelector = target ? selectorFor(target.identity, model.scope.instances) : null;
-            const linkable = focused && selected !== null && selected.variant !== group.id;
-            const tag = !focused ? ' · standby' : target ? (target.variant === selected?.variant ? ' · selected' : ' · selected · additional')
-              : linkable ? (model.unlinkable.includes(group.id) ? ' · no matching element' : ' · click to select here too') : '';
-            return h.figure.key(group.id).class('frame').children(
-              h.figcaption(
-                h.strong(group.name, tag && h.span.class('standby-tag').children(tag)),
-                h.a.attrs({ href: src, target: '_blank', rel: 'noreferrer' }).children('Open in tab'),
-              ),
-              h.div.class('frame-viewport').style({ width: `${width * scale}px`, height: `${height * scale}px` }).children(
-                PreviewFrame(h, {
-                  // No commit in the key: a commit reaches the frame through hot updates, without a remount.
-                  key: `${group.id}:${width}:${scenario}`,
-                  props: {
-                    title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
-                    config: {
-                      path: hasRoute ? path : null,
-                      // Submitted drafts stay visible until their request closes: the frames show the intended design.
-                      css: model.showChanges ? changesCss(model.changes.filter(change => change.app === app && change.variant === group.id)) : '',
-                      texts: model.showChanges ? textDrafts(model.changes, app, group.id) : [],
-                      picking: picking && focused,
-                      link: linkable ? {
-                        selector: targetSelector ?? selectorFor(selected.identity, model.scope.instances), text: selected.ownText,
-                        linked: Boolean(target), add: model.linkAll ? model.linkToken : null, token: model.linkToken,
-                      } : null,
-                      selected: targetSelector,
-                      selectedAdditional: Boolean(target && target.variant !== selected?.variant),
-                      selectedPath: target?.path ?? null,
-                      forced: targetSelector && model.scope.interaction !== 'base'
-                        ? { selector: targetSelector, interaction: model.scope.interaction } : null,
-                      request: request?.variant === group.id ? request : null,
-                    },
-                  },
-                  onEmit: {
-                    Navigated: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Navigated' } }),
-                    MissingChanged: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'MissingChanged' } }),
-                    Selected: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Selected' } }),
-                    SelectionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'SelectionMissing' } }),
-                    ActionMissing: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'ActionMissing' } }),
-                    LinkClicked: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'LinkClicked' } }),
-                    Linked: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Linked' } }),
-                    LinkAvailable: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'LinkAvailable' } }),
-                    PickingKey: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'PickingKey' } }),
-                    Restyled: event => Message.Frame({ variant: group.id, event: { ...event, _tag: 'Restyled' } }),
-                  },
-                }),
-                !focused && h.div.class('standby').attrs({ role: 'note', 'aria-label': `${group.name} standby` }).children(
-                  h.strong(hasRoute ? `${group.name} has no record for this page.` : `${group.name} has no page for this route.`),
-                  h.p(h.code(path.split('?')[0]),
-                    ` ${hasRoute ? 'has content' : 'exists'} only in ${focusNames.join(' and ')}. Navigation, selection, and changes apply there until you return to a shared page.`,
-                  ),
-                  h.button.attr('type', 'button').on('click', Message.WentTo({ path: returnPath }))
-                    .children('Return all variants to ', h.code(returnPath)),
-                ),
-              ),
-            );
-          }),
+          compare ? comparePanes(h, model, compare, h.props.base) : variantFrames(h, model, h.props.base),
         ),
         h.aside.class('panel').attr('aria-label', 'Review panel').children(
           designSwitch(h, model),

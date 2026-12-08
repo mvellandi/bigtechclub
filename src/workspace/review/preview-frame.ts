@@ -83,6 +83,10 @@ export const FrameConfig = Schema.Struct({
   forced: Schema.NullOr(Schema.Struct({ selector: Schema.String, interaction: ForcedStateSchema })),
   request: Schema.NullOr(Request),
 });
+/** A page to look at: no drafts, selection, or navigation. */
+export const viewConfig: typeof FrameConfig.Type = {
+  path: null, css: '', texts: [], picking: false, link: null, selected: null, selectedAdditional: false, selectedPath: null, forced: null, request: null,
+};
 export const FrameEvent = UiSchema.TaggedEnum({
   Navigated: { path: Schema.String },
   MissingChanged: { missing: Schema.Boolean },

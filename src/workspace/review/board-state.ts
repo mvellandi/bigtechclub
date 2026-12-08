@@ -9,6 +9,7 @@ import { InspectorId, readInspector } from './inspectors';
 
 export const Width = Schema.Literals([390, 768, 1280]);
 const widths = Width.literals;
+export const heights = { 390: 844, 768: 1024, 1280: 800 };
 type FrameGroup = PreviewGroup & { id: string; entry: string };
 export const apps = experiences
   .map(app => ({ name: app.name, groups: app.previews.filter((group): group is FrameGroup => Boolean(group.id && group.entry)) }))
