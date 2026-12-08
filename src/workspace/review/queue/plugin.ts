@@ -141,7 +141,7 @@ export function reviewQueuePlugin(root: string): Plugin {
       db = undefined;
     },
     transformIndexHtml(_html, context) {
-      if (!context.server || !(/^\/(review|club-web|twitter)\/(?:index\.html)?$/).test(context.path)) return;
+      if (!context.server || !(/^\/(review|canvas|club-web|twitter)\/(?:index\.html)?$/).test(context.path)) return;
       return [{ tag: 'meta', attrs: { name: reviewCommitMeta, content: commit() }, injectTo: 'head' }];
     },
   };

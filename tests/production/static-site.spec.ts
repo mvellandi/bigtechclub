@@ -10,6 +10,7 @@ test('the production root and Club Web use Pocket Atlas', async ({ page }) => {
     expect(await page.evaluate(() => window.workspaceBridge)).toBeUndefined();
   }
   expect(existsSync('docs/review/index.html')).toBe(false);
+  expect(existsSync('docs/canvas/index.html')).toBe(false);
 });
 
 test('direct production hash routes load and keep their search on reload', async ({ page }) => {

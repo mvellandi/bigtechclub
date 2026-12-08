@@ -1,11 +1,12 @@
 import { experiences } from '../../src/workspace/experiences.dev';
+import { previewName } from '../../src/workspace/manifest';
 import { expect, test, waitForSettled } from '../support/browser';
 
 // Every named preview in the launcher, plus the states that full-page captures do not show:
 // fixed-position popups and the phone navigation menu. Popup states use viewport screenshots.
 
-const snapshotName = (...parts: string[]) =>
-  parts.join(' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.png';
+// The canvas shows the same files (src/workspace/canvas/).
+const snapshotName = (...parts: string[]) => previewName(...parts) + '.png';
 
 for (const app of experiences) {
   for (const group of app.previews) {

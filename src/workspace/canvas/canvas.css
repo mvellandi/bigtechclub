@@ -1,0 +1,53 @@
+:root { --ink: #2a2240; --paper: #efeaf8; --line: #c3b8da; --panel: #fff; --muted: #f4f1fa; --quiet: #5f5379; --accent: #e4572e; color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 Inter, system-ui, sans-serif; }
+a { color: inherit; text-underline-offset: .2em; }
+button { font: inherit; color: inherit; }
+
+.canvas-page { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.canvas-bar { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; padding: .6rem 16px; border-bottom: 2px solid; }
+.canvas-bar h1 { margin: 0; font: normal 1.6rem/1 Georgia, serif; letter-spacing: -.03em; }
+.capture { flex: 1 1 12rem; margin: 0; color: var(--quiet); font-size: .85rem; overflow-wrap: anywhere; }
+
+.tools { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: .5rem; background: var(--muted); }
+.icon-button, .zoom { display: grid; place-items: center; width: 2.25rem; height: 2rem; padding: 0; border: 0; border-radius: .35rem; background: none; cursor: pointer; }
+.zoom { width: 3.25rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+:is(.icon-button, .zoom):hover { background: var(--paper); }
+.icon-button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.icon-button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* `clip` keeps the browser from scrolling the view when a tile gets focus. The camera shows the tile. */
+.canvas-measure { position: relative; min-height: 0; }
+.canvas-view { position: absolute; inset: 0; overflow: clip; touch-action: none; user-select: none; cursor: grab; }
+.canvas-view[data-dragging], .canvas-view[data-dragging] * { cursor: grabbing; }
+.world { position: absolute; transform-origin: 0 0; }
+@media (prefers-reduced-motion: no-preference) { .canvas-view[data-animate] .world { transition: transform .2s ease-out; } }
+.canvas-frame, .frame-title, .row-title, .tile { position: absolute; margin: 0; }
+.canvas-frame { border-radius: 32px; background: #e3dbf2; }
+
+/* Titles and labels keep a readable screen size at a low zoom, up to the space that the layout reserves. */
+.frame-title, .row-title, .tile-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-title { height: 88px; font: 600 clamp(28px, calc(18px / var(--zoom, 1)), 68px)/88px Inter, system-ui, sans-serif; }
+.frame-title button { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.frame-title button:hover { text-decoration: underline; }
+.row-title { height: 64px; font: 600 clamp(20px, calc(14px / var(--zoom, 1)), 48px)/64px Inter, system-ui, sans-serif; }
+
+.tile { padding: 0; border: 0; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 4px 16px #2a224022; cursor: pointer; }
+.tile:hover { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--quiet); }
+.tile[data-current] { box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--accent); }
+.tile:focus-visible { outline: calc(3px / var(--zoom, 1)) solid var(--accent); outline-offset: calc(2px / var(--zoom, 1)); }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; object-position: top; }
+/* Behind the image: it shows when the preview has no screenshot. */
+.tile[data-loaded]::before { content: 'No screenshot'; color: var(--quiet); font-size: 24px; }
+.tile-label { position: absolute; top: calc(100% + 8px); left: 0; width: 100%; height: 52px; text-align: left; font-size: clamp(16px, calc(12px / var(--zoom, 1)), 40px); line-height: 52px; }
+
+.viewer-backdrop { position: fixed; inset: 0; background: #2a224059; }
+.viewer { position: fixed; inset: 0 0 0 auto; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; width: min(100vw, 30rem); padding: 12px 16px 16px; background: var(--panel); box-shadow: -8px 0 32px #2a224033; }
+.viewer[data-device="desktop"] { width: min(100vw, max(30rem, 75vw)); }
+.viewer header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
+.viewer h2 { margin: 0; font-size: 1.1rem; }
+.viewer header p { margin: 0; color: var(--quiet); font-size: .85rem; }
+.stage { min-height: 0; overflow: hidden; }
+.stage-page { overflow: hidden; margin: 0 auto; outline: 1px solid var(--line); outline-offset: -1px; }
+.stage-page iframe { display: block; border: 0; transform-origin: top left; }

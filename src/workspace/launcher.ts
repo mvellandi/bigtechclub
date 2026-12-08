@@ -20,6 +20,10 @@ const Launcher = Html.component({
       h.a.attr('href', './review/').children('Review board'),
       ' · Compare variants side by side and copy a scoped change for a coding agent.',
     ),
+    h.p.class('tools').children(
+      h.a.attr('href', './canvas/').children('Canvas'),
+      ' · Browse every named preview on one surface.',
+    ),
     h.nav.attr('aria-label', 'Experiences').children(experiences.map(app => h.section(
       h.h2(h.a.attr('href', app.href).children(app.name)),
       h.details(
