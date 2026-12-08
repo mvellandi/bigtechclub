@@ -340,6 +340,11 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
         if (forced) setState(doc.querySelectorAll(forced.selector), forced.interaction);
       }
       if (config.path !== sentPath) {
+        // A frame that becomes active reports its state again: the board drops the events of an inactive frame.
+        if (sentPath === null) {
+          missing = undefined;
+          check();
+        }
         sentPath = config.path;
         if (config.path !== null && pathOf(win) !== config.path) {
           lastInput = -Infinity;
@@ -362,6 +367,18 @@ function connect(frame: HTMLIFrameElement, initial: typeof FrameConfig.Type, emi
     for (const type of ['pointerdown', 'keydown']) {
       doc.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true, signal });
     }
+    // A pinch, or Cmd or Ctrl with the wheel, belongs to the map around the page. The map cancels the event that it uses.
+    doc.addEventListener('wheel', event => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      const box = frame.getBoundingClientRect();
+      const scale = box.width / frame.offsetWidth;
+      const { deltaX, deltaY, deltaMode, ctrlKey, metaKey } = event;
+      const unused = frame.dispatchEvent(new WheelEvent('wheel', {
+        deltaX, deltaY, deltaMode, ctrlKey, metaKey, bubbles: true, cancelable: true,
+        clientX: box.left + event.clientX * scale, clientY: box.top + event.clientY * scale,
+      }));
+      if (!unused) event.preventDefault();
+    }, { capture: true, passive: false, signal });
     win.addEventListener('popstate', follow, { signal });
     win.addEventListener('hashchange', follow, { signal });
     // While picking, a transparent layer takes the pointer. The page never sees hover, active or focus,

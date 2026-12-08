@@ -36,6 +36,15 @@ declare global {
   }
 }
 
+// In a workspace frame, a page may move focus only while it has the focus. Without this, each page that loads, or that
+// follows another preview, takes the keyboard from the reviewer, even in an inert iframe.
+if (window.frameElement) {
+  const { focus } = HTMLElement.prototype;
+  HTMLElement.prototype.focus = function (options) {
+    if (document.hasFocus()) focus.call(this, options);
+  };
+}
+
 const log = MessageLog.makeMemory({ size: 2000 });
 const encoder = MessageLog.makeEncoder({ maxEntryBytes: 16_000 });
 const maxStateEntries = 100;

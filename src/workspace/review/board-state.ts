@@ -6,10 +6,11 @@ import { Selection } from './preview-frame';
 import { selectorFor } from './selection';
 import { QueueView, Reference, TextOption } from './queue/protocol';
 import { InspectorId, readInspector } from './inspectors';
+import { CameraSchema } from './map/gestures';
+import { MapState } from './map/map-state';
 
 export const Width = Schema.Literals([390, 768, 1280]);
 const widths = Width.literals;
-export const heights = { 390: 844, 768: 1024, 1280: 800 };
 type FrameGroup = PreviewGroup & { id: string; entry: string };
 export const apps = experiences
   .map(app => ({ name: app.name, groups: app.previews.filter((group): group is FrameGroup => Boolean(group.id && group.entry)) }))
@@ -18,12 +19,18 @@ export const apps = experiences
 export const defaultScope: Scope = { instances: 'one', media: '', interaction: 'base' };
 export const initialGroupIds = (app: typeof apps[number]) => app.groups.slice(0, 2).map(group => group.id);
 export const appFor = (name: string | null) => apps.find(app => app.name === name) ?? apps[0];
+/** With `variants`, the URL opens Compare. Without it, the Map. */
 export function readBoard(url: URL) {
   const query = url.searchParams;
+  const [x, y, zoom] = (query.get('camera') ?? '').split(',').map(Number);
+  const camera = { x, y, zoom };
   const app = appFor(query.get('app'));
   const ids = query.get('variants')?.split(',').filter(id => app.groups.some(group => group.id === id));
   const width = Number(query.get('width'));
   return {
+    view: query.has('variants') ? 'compare' as const : 'map' as const,
+    preview: query.get('preview'),
+    camera: Schema.is(CameraSchema)(camera) && camera.zoom > 0 ? camera : null,
     app: app.name,
     variants: ids?.length ? ids : initialGroupIds(app),
     width: widths.find(value => value === width) ?? 390 as const,
@@ -33,7 +40,9 @@ export function readBoard(url: URL) {
   };
 }
 
-export const locationFields = {
+export const ViewId = Schema.Literals(['map', 'compare']);
+const boardFields = {
+  view: ViewId,
   app: Schema.String,
   variants: Schema.Array(Schema.String),
   width: Width,
@@ -42,6 +51,8 @@ export const locationFields = {
   inspector: InspectorId,
   layer: Schema.Int,
 };
+/** What the URL keeps. `preview` is the open page of the Map. */
+export const locationFields = { ...boardFields, preview: Schema.NullOr(Schema.String), camera: Schema.NullOr(CameraSchema) };
 const SelectionRequest = Schema.Struct({
   variant: Schema.String,
   selector: Schema.String,
@@ -53,7 +64,8 @@ const SelectionRequest = Schema.Struct({
 /** A selected element in one variant, with the declared state that shows it. */
 const Target = Schema.Struct({ ...Selection.fields, variant: Schema.String, action: Schema.NullOr(StateAction) });
 export const Board = Schema.Struct({
-  ...locationFields,
+  ...boardFields,
+  map: MapState,
   lead: Schema.NullOr(Schema.String),
   lastShared: Schema.String,
   missing: Schema.Array(Schema.String),

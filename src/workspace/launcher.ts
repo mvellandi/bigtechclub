@@ -18,11 +18,7 @@ const Launcher = Html.component({
     h.h1('UX workspace'),
     h.p.class('tools').children(
       h.a.attr('href', './review/').children('Review board'),
-      ' · Compare variants side by side and copy a scoped change for a coding agent.',
-    ),
-    h.p.class('tools').children(
-      h.a.attr('href', './canvas/').children('Canvas'),
-      ' · Browse every named preview on one surface.',
+      ' · See every page on one map, edit a page in place, and compare its variants.',
     ),
     h.nav.attr('aria-label', 'Experiences').children(experiences.map(app => h.section(
       h.h2(h.a.attr('href', app.href).children(app.name)),

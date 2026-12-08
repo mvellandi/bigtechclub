@@ -322,7 +322,7 @@ test('a redirect in a following variant does not move the leading variant', asyn
 });
 
 test('the Twitter profile variants can be compared and inspected', async ({ page }) => {
-  await page.goto('/review/');
+  await page.goto(board);
   await page.getByLabel('App').selectOption('Twitter profile');
   const profile = frame(page, 'Profile');
   await expect(profile.getByRole('heading', { name: 'Big Tech Club', exact: true })).toBeVisible();

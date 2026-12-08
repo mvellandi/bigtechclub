@@ -41,6 +41,6 @@ export interface ExperienceManifest {
   previews: PreviewGroup[];
 }
 
-/** The stable name of a named preview: its canvas key, and the file name of its visual screenshot. */
+/** The stable name of a named preview: its tile key on the map, and the file name of its visual screenshot. */
 export const previewName = (...parts: string[]) =>
   parts.join(' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

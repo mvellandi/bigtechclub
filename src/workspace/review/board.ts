@@ -1,11 +1,12 @@
 import { Command, Component, Head, Mount, Subscription } from 'effect/ui';
-import { BrowserHost, Html, HtmlSubscription } from 'effect/ui/html';
+import { BrowserHost, Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html';
 import { Effect, Layer, Queue, Schema, Stream } from 'effect';
-import { Monitor, Smartphone, Tablet } from 'lucide';
+import { Columns2, ExternalLink, Map as MapIcon, Maximize, Monitor, MousePointer2, Play, Smartphone, Tablet, X, ZoomIn, ZoomOut, type IconNode } from 'lucide';
+import { icon } from '../../ui/icon';
 import { applicationRoot, launchApplication } from '../../ui/mount';
 import { Message } from './board-message';
 import {
-  Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor,
+  Board, Width, activeGroups, appFor, apps, clearSelection, currentAction, defaultScope, findChange, focusFor, frameUrl,
   addLinked, initialGroupIds, keepFocused, locationFields, navigate, readBoard, restyled, select, targetsOf, toggleLinked, valuesFor,
   type Selected,
 } from './board-state';
@@ -15,10 +16,14 @@ import {
 import { changesView } from './changes-view';
 import { comparePanes, variantFrames } from './compare-view';
 import { editInput } from './edits';
-import { iconChoices } from './controls/controls';
+import { iconChoices, tip } from './controls/controls';
 import { inspector } from './inspector';
 import { designFor, inspectorDesigns, type InspectorId } from './inspectors';
 import { layeredInspector } from './inspectors/layered/inspector';
+import { neighbor, reveal, zoomAt } from './map/layout';
+import { closedMap, fitted, fittedAll, layouts, scaleOf, tileOf } from './map/map-state';
+import { mapView, tileButton } from './map/map-view';
+import { closePage, openPage, openTile, tileFor } from './map/pages';
 import { selectorFor } from './selection';
 import { closedBatchStatuses, currentRequest, editBatchOf, QueueCommand, reopenRequest, retireClosed, snapshot, unsubmitted } from './queue/board-command';
 import { readReviewCommit, sendQueueOperation } from './queue/client';
@@ -35,16 +40,35 @@ const widthChoices = Width.literals.map(width => {
   return { width, value: String(width), label: `${name} (${width} px)`, icon };
 });
 
-const shareUrl = Command.make('ShareBoardState', { args: locationFields }, ({ app, variants, width, path, scenario, inspector, layer }) =>
-  Effect.sync(() => {
-    const query = new URLSearchParams({ app, variants: variants.join(','), width: String(width), path });
+const viewChoices = [
+  { value: 'map', label: 'Map', icon: MapIcon },
+  { value: 'compare', label: 'Compare variants', icon: Columns2 },
+] as const;
+const modeChoices = [
+  { value: 'select', label: 'Select elements (⌘⇧C)', icon: MousePointer2 },
+  { value: 'play', label: 'Play: use the page (⌘⇧C)', icon: Play },
+] as const;
+
+const shareUrl = Command.make('ShareBoardState', { args: locationFields }, location => Effect.sync(() => {
+  const { view, app, variants, width, path, scenario, inspector, layer, preview, camera } = location;
+  const query = new URLSearchParams({ app, width: String(width) });
+  if (view === 'compare') {
+    query.set('variants', variants.join(','));
+    query.set('path', path);
     if (scenario) query.set('scenario', scenario);
-    if (inspector !== 'fields') query.set('inspector', inspector);
-    if (designFor(inspector).layers.length) query.set('layer', String(layer));
-    history.replaceState(null, '', '?' + query);
-    return Component.noop;
-  }),
-);
+  } else {
+    if (preview) query.set('preview', preview);
+    if (camera) query.set('camera', [Math.round(camera.x), Math.round(camera.y), camera.zoom.toFixed(4)].join(','));
+  }
+  if (inspector !== 'fields') query.set('inspector', inspector);
+  if (designFor(inspector).layers.length) query.set('layer', String(layer));
+  history.replaceState(null, '', '?' + query);
+  return Component.noop;
+}));
+
+const pageTools = Html.ref('OpenPageTools', 'div');
+const focusTools = () => HtmlCommand.focus(pageTools, () => Component.noop, { preventScroll: true });
+const focusTile = (key: string) => HtmlCommand.focus(tileButton.at(key), () => Component.noop, { preventScroll: true });
 
 const persist = Command.make('SaveReviewChanges', {
   args: { changes: Schema.Array(Change), status: Schema.optionalKey(Schema.String) },
@@ -190,13 +214,63 @@ const measure = Mount.makeStream('MeasureReviewFrames', {}, (node: HTMLDivElemen
 const waitingStatuses = new Set(['queued', 'claimed', 'accepting', 'prepared']);
 const waiting = (model: Board) => model.queue?.batches.some(batch => waitingStatuses.has(batch.status)) ?? false;
 
-function locationOf({ app, variants, width, path, scenario, inspector, layer }: Board) {
-  return { app, variants, width, path, scenario, inspector, layer };
+function updateLocation(model: Board) {
+  const { view, app, variants, width, path, scenario, inspector, layer, map } = model;
+  return shareUrl.make({ view, app, variants, width, path, scenario, inspector, layer, preview: map.open, camera: map.camera });
 }
 
-function updateLocation(model: Board) {
-  return shareUrl.make(locationOf(model));
+/** Text in the Note box is never lost: when the selection goes away, the note becomes a draft. */
+function keepNote(before: Board, next: Board) {
+  const note = before.note.trim();
+  return note && before.selected && !next.note
+    ? [recordChanges.make({ changes: targetsOf(before).map(target => newChange(before, target, { note })), request: false })] : [];
 }
+
+/** The commands after a move to another page, variant, width, or app. The text plans belong to the app. */
+function moved(before: Board, next: Board) {
+  const planned = withPlans(next);
+  return { model: planned.model, commands: [updateLocation(planned.model), ...keepNote(before, next), ...planned.commands] as const };
+}
+
+/** A request to select the element again in the page that the board shows next. */
+const reselect = (model: Board, target: Selected | null) => target && {
+  variant: target.variant, selector: selectorFor(target.identity, model.scope.instances), token: model.requestToken + 1,
+  scroll: true, scope: model.scope, action: target.action,
+};
+
+/** The open page in every variant that has its route, or the app's first variants. */
+function toCompare(model: Board): Board {
+  if (model.view === 'compare') return model;
+  const open = openTile(model);
+  const { groups } = appFor(model.app);
+  const closed = { ...closePage(model), view: 'compare' as const, picking: false };
+  if (!open?.id) return { ...closed, variants: initialGroupIds(appFor(model.app)) };
+  const request = reselect(model, model.selected);
+  const variants = groups.filter(group => group.id === open.id || !group.routeAt || group.routeAt(model.path) !== undefined).map(group => group.id);
+  return navigate({ ...closed, variants, missing: [], request, requestToken: request?.token ?? model.requestToken }, model.path, open.id);
+}
+
+function chooseApp(model: Board, app: string): Board {
+  if (model.view === 'map') {
+    const frame = layouts[model.width].frames.find(frame => frame.name === app);
+    const closed = closePage(model);
+    const known = apps.some(entry => entry.name === app) ? app : model.app;
+    return { ...closed, app: known, map: { ...closed.map, camera: frame ? fitted(closed.map, model.width, frame) : closed.map.camera } };
+  }
+  return {
+    ...clearSelection(model), app, variants: initialGroupIds(appFor(app)), path: '/', lastShared: '/', scenario: '', lead: null, missing: [],
+  };
+}
+
+function zoomed(model: Board, zoom: (current: number) => number): Board {
+  const { camera, size } = model.map;
+  if (!camera || !size) return model;
+  return { ...model, map: { ...model.map, camera: zoomAt(camera, { x: size.width / 2, y: size.height / 2 }, zoom(camera.zoom)) } };
+}
+
+/** Escape clears the selection first. Without one, it closes the open page. */
+const escaped = (model: Board) => model.selected || model.request || model.view === 'compare' ? clearSelection(model) : closePage(model);
+const played = (model: Board, play: boolean): Board => ({ ...model, map: { ...model.map, play, used: model.map.used || play } });
 
 function newChange(model: Board, target: Selected, change: Partial<Pick<Change, 'style' | 'text' | 'note'>>): Change {
   const { identity, rules, routeId, path, url, scenario, viewport, theme, sourceCommit, text, source, state, variant, action } = target;
@@ -242,13 +316,16 @@ const ReviewBoard = Html.component({
   message: Message,
 }).make({
   init: ($) => {
-    const initial: Board = {
-      ...$.props.initial,
+    const { preview, camera, ...location } = $.props.initial;
+    const start: Board = {
+      ...location, map: { ...closedMap, camera },
       lead: null, lastShared: $.props.initial.path, missing: [], picking: false, selected: null, linked: [],
       scope: defaultScope, linkAll: false, linkToken: 0, unlinkable: [], textPlans: {}, changes: $.props.changes, showChanges: true, note: '', status: '',
       columnWidth: 0, request: null, requestToken: 0, hint: null, queue: null, queueBusy: true, saving: false, finished: [], accepting: [],
       compare: null, viewedCommit: $.props.openedCommit,
     };
+    const opened = preview && start.view === 'map' ? openPage(start, preview) : start;
+    const initial = { ...opened, map: { ...opened.map, camera, returnTo: null } };
     const planned = withPlans(initial);
     return $.set(planned.model).run(updateLocation(initial),
       QueueCommand.make({ action: { type: 'history' } }), ...planned.commands);
@@ -263,54 +340,137 @@ const ReviewBoard = Html.component({
     HtmlSubscription.shortcuts([
       { key: 'c', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
       { key: 'C', mod: true, shift: true, whileTyping: true, message: Message.PickingToggled() },
-      ...(model.picking ? [{ key: 'Escape', whileTyping: true, message: Message.PickingEnded() }]
+      ...(openTile(model) ? [{ key: 'Escape', message: Message.PageEscaped() }]
+        : model.picking ? [{ key: 'Escape', whileTyping: true, message: Message.PickingEnded() }]
         : model.selected ? [{ key: 'Escape', message: Message.ClearedSelection() }] : []),
+      ...(model.view === 'map' && !model.compare ? [
+        { key: '+', repeat: true, message: Message.Zoomed({ factor: 1.25 }) },
+        { key: '=', repeat: true, message: Message.Zoomed({ factor: 1.25 }) },
+        { key: '-', repeat: true, message: Message.Zoomed({ factor: 0.8 }) },
+        { key: '0', message: Message.ZoomReset() },
+        { key: '1', message: Message.FitAll() },
+        // With an open page, the arrow keys belong to the inspector's controls.
+        ...(model.map.open ? [] : (['left', 'right', 'up', 'down'] as const).map(direction => ({
+          key: `Arrow${direction[0].toUpperCase()}${direction.slice(1)}`, repeat: true, message: Message.Arrow({ direction }),
+        }))),
+      ] : []),
     ]),
   ],
   update: {
     Resized: ($, { width }) => $.evolve({ columnWidth: width }),
-    AppChanged: ($, { app }) => {
-      const next = {
-        ...clearSelection($.model), app, variants: initialGroupIds(appFor(app)),
-        path: '/', lastShared: '/', scenario: '', lead: null, missing: [],
-      };
+    ViewChosen: ($, { view }) => {
+      const { model } = $;
+      const base = model.compare ? { ...model, compare: null } : model;
+      const next = moved(model, view === 'compare' ? toCompare(model) : { ...clearSelection(base), view, picking: false });
+      return $.set(next.model).run(...next.commands, ...(view === 'map' && model.compare ? [closeCandidate.make({})] : []));
+    },
+    MapResized: ($, { size }) => {
+      const { model } = $;
+      const map = { ...model.map, size };
+      const open = openTile(model);
+      // An open page stays whole in the view. The first measurement keeps a camera from the URL.
+      const keep = map.camera !== null && (!open || model.map.size === null);
+      return $.evolve({ map: { ...map, camera: keep ? map.camera : open ? fitted(map, model.width, open) : fittedAll(map, model.width) } });
+    },
+    CameraRested: ($, { camera }) => {
+      const next = { ...$.model, map: { ...$.model.map, camera } };
       return $.set(next).run(updateLocation(next));
+    },
+    Zoomed: ($, { factor }) => {
+      const next = zoomed($.model, zoom => zoom * factor);
+      return $.set(next).run(updateLocation(next));
+    },
+    ZoomReset: ($) => {
+      const next = zoomed($.model, () => 1 / scaleOf($.model.width));
+      return $.set(next).run(updateLocation(next));
+    },
+    FitAll: ($) => {
+      const next = { ...$.model, map: { ...$.model.map, camera: fittedAll($.model.map, $.model.width) } };
+      return $.set(next).run(updateLocation(next));
+    },
+    FrameChosen: ($, { name }) => {
+      const next = moved($.model, chooseApp($.model, name));
+      return $.set(next.model).run(...next.commands);
+    },
+    Arrow: ($, { direction }) => {
+      const { width, map } = $.model;
+      const { tiles } = layouts[width];
+      const current = tileOf(width, map.current);
+      const target = current ? neighbor(tiles, current, direction) : tiles[0];
+      return target ? $.run(focusTile(target.key)) : $.model;
+    },
+    // Moves the camera only when the tile is not in view.
+    TileFocused: ($, { key }) => {
+      const { map, width } = $.model;
+      const tile = tileOf(width, key);
+      if (!tile) return $.model;
+      const next = { ...$.model, map: { ...map, current: key, camera: map.camera && map.size ? reveal(map.camera, tile, map.size) : map.camera } };
+      return $.set(next).run(updateLocation(next));
+    },
+    TileOpened: ($, { key }) => {
+      const next = moved($.model, openPage($.model, key));
+      return $.set(next.model).run(...next.commands, focusTools());
+    },
+    PageEscaped: ($) => {
+      const { open } = $.model.map;
+      const next = moved($.model, escaped($.model));
+      return $.set(next.model).run(...next.commands, ...(open && !next.model.map.open ? [focusTile(open)] : []));
+    },
+    TileClosed: ($) => {
+      const { open } = $.model.map;
+      const next = moved($.model, closePage($.model));
+      return $.set(next.model).run(...next.commands, ...(open ? [focusTile(open)] : []));
+    },
+    PlayChosen: ($, { play }) => played($.model, play),
+    AppChanged: ($, { app }) => {
+      const next = moved($.model, chooseApp($.model, app));
+      return $.set(next.model).run(...next.commands);
     },
     VariantToggled: ($, { id, enabled }) => {
       const variants = appFor($.model.app).groups.map(group => group.id)
         .filter(variant => variant === id ? enabled : $.model.variants.includes(variant));
       const next = { ...clearSelection($.model), variants, missing: $.model.missing.filter(variant => variants.includes(variant)) };
-      return $.set(next).run(updateLocation(next));
+      return $.set(next).run(updateLocation(next), ...keepNote($.model, next));
     },
+    // On the Map, the open page stays open and loads at the new width.
     WidthChanged: ($, { width }) => {
-      const next = { ...clearSelection($.model), width, missing: [] };
-      return $.set(next).run(updateLocation(next));
+      const { map } = $.model;
+      const open = tileOf(width, map.open);
+      const all = fittedAll(map, width);
+      const next = {
+        ...clearSelection($.model), width, missing: [],
+        map: { ...map, camera: open ? fitted(map, width, open) : all, returnTo: open ? all : null },
+      };
+      return $.set(next).run(updateLocation(next), ...keepNote($.model, next));
     },
     StartedPreview: ($, { url: href }) => {
       if (!href) return $.model;
       const url = new URL(href, $.props.base);
       const scenario = url.searchParams.get('scenario') ?? '';
       const next = navigate({ ...clearSelection($.model), scenario, missing: [] }, url.hash.slice(1) || '/', null);
-      return $.set(next).run(updateLocation(next));
+      return $.set(next).run(updateLocation(next), ...keepNote($.model, next));
     },
     WentTo: ($, { path }) => {
       const next = navigate($.model, path, null);
-      return $.set(next).run(updateLocation(next));
+      return $.set(next).run(updateLocation(next), ...keepNote($.model, next));
     },
-    PickingToggled: ($) => $.evolve({ picking: !$.model.picking }),
+    // On the Map, the same keys change between Select and Play.
+    PickingToggled: ($) => $.model.view === 'compare' ? $.evolve({ picking: !$.model.picking })
+      : openTile($.model)?.id ? played($.model, !$.model.map.play) : $.model,
     PickingEnded: ($) => $.evolve({ picking: false }),
     InspectorChanged: ($, { inspector, layer }) => {
       const next = { ...$.model, inspector, layer };
       return $.set(next).run(updateLocation(next));
     },
-    Frame: ($, { variant, event }) => {
+    Frame: ($, { tile, variant, event }) => {
       const model = $.model;
-      if (!model.variants.includes(variant)) return model;
+      if (tile !== (openTile(model)?.key ?? null) || !model.variants.includes(variant)) return model;
       switch (event._tag) {
         case 'Navigated': {
           if (!focusFor(model).includes(variant)) return model;
-          const next = navigate(model, event.path, variant);
-          return $.set(next).run(updateLocation(next));
+          // An open page has one variant, so only the board can tell that the selected element's page went away.
+          const next = navigate(tile ? clearSelection(model) : model, event.path, variant);
+          return $.set(next).run(updateLocation(next), ...keepNote(model, next));
         }
         case 'MissingChanged': {
           if (event.missing === model.missing.includes(variant)) return model;
@@ -319,7 +479,10 @@ const ReviewBoard = Html.component({
         }
         case 'Selected': {
           if (event.requestToken !== null && model.request?.token !== event.requestToken) return model;
-          return select(model, variant, event.selection, model.request?.scope ?? undefined);
+          const next = select(model, variant, event.selection, model.request?.scope ?? undefined);
+          // A breadcrumb choice keeps the text in the Note box. Another element gets an empty box.
+          if (event.requestToken !== null) return { ...next, note: model.note };
+          return $.set(next).run(...keepNote(model, next));
         }
         case 'SelectionMissing':
           return model.request?.token === event.requestToken
@@ -342,7 +505,15 @@ const ReviewBoard = Html.component({
           return $.evolve({ unlinkable: event.available ? unlinkable : [...unlinkable, variant] });
         }
         case 'PickingKey':
-          if (event.cancel && !model.picking) return clearSelection(model);
+          if (tile) {
+            if (!event.cancel) return played(model, !model.map.play);
+            const next = moved(model, escaped(model));
+            return $.set(next.model).run(...next.commands, ...(next.model.map.open ? [] : [focusTile(tile)]));
+          }
+          if (event.cancel && !model.picking) {
+            const next = clearSelection(model);
+            return $.set(next).run(...keepNote(model, next));
+          }
           return $.evolve({ picking: event.cancel ? false : !model.picking });
         case 'Restyled':
           return restyled(model, variant, event.selection);
@@ -359,7 +530,10 @@ const ReviewBoard = Html.component({
         variant: $.model.selected.variant, selector, token, scroll: false, scope: null, action: null,
       } });
     },
-    ClearedSelection: ($) => clearSelection($.model),
+    ClearedSelection: ($) => {
+      const next = clearSelection($.model);
+      return $.set(next).run(...keepNote($.model, next));
+    },
     ScopeChanged: ($, { scope }) => $.evolve({ scope }),
     PropertyChanged: ($, { property, value }) => $.run(recordChanges.make({
       changes: targetsOf($.model).map(target => newChange($.model, target, {
@@ -450,8 +624,10 @@ const ReviewBoard = Html.component({
       const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => !ids.includes(change.id)) });
       return $.set(planned.model).run(persist.make({ changes: planned.model.changes }), ...planned.commands);
     },
-    CompareBatch: ($, { ref, candidate, variant }) =>
-      $.evolve({ compare: { ref, candidate, variant, path: null, error: null }, picking: false }).run(openCandidate.make({ ref })),
+    CompareBatch: ($, { ref, candidate, variant }) => {
+      const next = { ...closePage($.model), compare: { ref, candidate, variant, path: null, error: null }, picking: false };
+      return $.set(next).run(openCandidate.make({ ref }), updateLocation(next), ...keepNote($.model, next));
+    },
     CompareOpened: ($, { ref, candidate, path }) => {
       const { compare } = $.model;
       if (compare?.ref.id !== ref.id || compare.ref.revision !== ref.revision || compare.candidate !== candidate) return $.model;
@@ -476,17 +652,24 @@ const ReviewBoard = Html.component({
     ShowChanges: ($, { show }) => $.evolve({ showChanges: show }),
     Reveal: ($, { change }) => {
       const model = $.model;
-      const variants = appFor(model.app).groups.map(group => group.id).filter(id => id === change.variant || model.variants.includes(id));
-      const width = Width.literals.find(width => width === change.viewport.width) ?? model.width;
       const token = model.requestToken + 1;
+      const action = currentAction(model.app, change.variant, change.action);
+      const request = { variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope, action };
+      const width = Width.literals.find(width => width === change.viewport.width) ?? model.width;
+      const tile = model.view === 'map' && !model.compare ? tileFor(model, change) : null;
+      if (tile) {
+        const opened = openPage({ ...model, width }, tile.key);
+        // The declared step changes the page, so the page loads again when it closes.
+        const next = { ...opened, requestToken: token, request, map: { ...opened.map, used: action !== null } };
+        return $.set(next).run(updateLocation(next), ...keepNote(model, next));
+      }
+      // Compare can show any route. A change on a page without a tile opens there.
+      const variants = appFor(model.app).groups.map(group => group.id)
+        .filter(id => id === change.variant || (model.view === 'compare' && model.variants.includes(id)));
       const next = navigate({
-        ...clearSelection(model), variants, width, scenario: change.scenario ?? '',
-        requestToken: token, request: {
-          variant: change.variant, selector: change.element.selector, token, scroll: true, scope: change.scope,
-          action: currentAction(model.app, change.variant, change.action),
-        },
+        ...clearSelection(closePage(model)), view: 'compare', variants, width, scenario: change.scenario ?? '', requestToken: token, request,
       }, change.path, change.variant);
-      return $.set(next).run(updateLocation(next));
+      return $.set(next).run(updateLocation(next), ...keepNote(model, next));
     },
     Remove: ($, { id }) => {
       const planned = withPlans({ ...$.model, changes: $.model.changes.filter(change => change.id !== id) });
@@ -517,8 +700,9 @@ const ReviewBoard = Html.component({
       const next = place === 'sync' ? base : place === 'save' ? { ...base, saving: false, status } : { ...base, queueBusy: false, accepting: [], status };
       const planned = withPlans(next);
       const compared = keepCompare(planned.model);
-      // When an agent is done, the board shows its result next to the accepted base at once.
-      const ready = compared.model.compare ? null : newlyReady($.model.app, $.model.queue, queue);
+      // When an agent is done, the board shows its result next to the accepted base at once. It does not interrupt an
+      // open page of the Map: the result then waits in Changes.
+      const ready = compared.model.compare || openTile(compared.model) ? null : newlyReady($.model.app, $.model.queue, queue);
       const shown = ready && ready.kind === 'agent' ? {
         model: { ...compared.model, picking: false, compare: {
           ref: { id: ready.id, revision: ready.revision }, candidate: ready.candidate, variant: ready.input.variants[0], path: null, error: null,
@@ -556,13 +740,22 @@ const ReviewBoard = Html.component({
     const targets = targetsOf(model);
     const variantName = new Intl.ListFormat('en').format(targets.map(target => groups.find(group => group.id === target.variant)?.name ?? target.variant));
     const startLinks = groups[0]?.links ?? [];
+    const { map } = model;
+    const onMap = model.view === 'map' && !compare;
+    const open = openTile(model);
+    const iconButton = (id: string, label: string, node: IconNode, message: Message) => tip({ h, model }, id, label, tooltip =>
+      tooltip.trigger(h.button.class('icon-button').attrs({ type: 'button', 'aria-label': label })).on('click', message).children(icon(h, node, { size: 16 })));
 
-    return h.div.class('board').children(
+    return h.div.class('board').attr('data-view', onMap ? 'map' : 'compare').children(
       h.header.class('board-bar').children(
         h.a.attr('href', '../').children('Workspace'), h.h1('Review board'),
+        iconChoices({ h, model }, {
+          id: 'view', label: 'View', value: onMap ? 'map' : 'compare', choices: [...viewChoices],
+          choose: value => Message.ViewChosen({ view: value === 'map' ? 'map' : 'compare' }),
+        }),
         apps.length > 1 && h.label('App', h.select.value(app).on('change', ({ value }) => Message.AppChanged({ app: value }))
           .children(apps.map(entry => h.option(entry.name)))),
-        h.fieldset(
+        !onMap && h.fieldset.key('variants').children(
           h.legend('Variants'),
           appFor(app).groups.map(group => h.label.key(group.id).children(
             h.input.attr('type', 'checkbox').checked(variants.includes(group.id))
@@ -577,28 +770,56 @@ const ReviewBoard = Html.component({
             return choice ? Message.WidthChanged({ width: choice.width }) : undefined;
           },
         }),
-        h.label('Start from', h.select.value('').on('change', ({ value }) => Message.StartedPreview({ url: value })).children(
+        !onMap && h.label.key('start').children('Start from', h.select.value('').on('change', ({ value }) => Message.StartedPreview({ url: value })).children(
           h.option.attr('value', '').children('Choose a preview…'),
           startLinks.map(link => h.option.attr('value', link.href).children(link.label)),
         )),
-        h.button.attrs({
+        !onMap && h.button.key('pick').attrs({
           type: 'button', 'aria-pressed': picking ? 'true' : 'false',
           'aria-keyshortcuts': 'Meta+Shift+C Control+Shift+C', title: 'Select element (⌘⇧C or Ctrl+Shift+C). Escape ends it.',
         }).disabled(compare !== null).on('click', Message.PickingToggled())
           .children(picking ? 'Selecting… click an element' : 'Select element'),
+        onMap && h.div.key('zoom').class('choices').attrs({ role: 'group', 'aria-label': 'Zoom' }).children(
+          iconButton('zoom:out', 'Zoom out (-)', ZoomOut, Message.Zoomed({ factor: 0.8 })),
+          h.button.class('zoom').attrs({ type: 'button', title: 'Zoom to 100% (0)' }).on('click', Message.ZoomReset())
+            .children(`${Math.round((map.camera?.zoom ?? 1) * scaleOf(width) * 100)}%`),
+          iconButton('zoom:in', 'Zoom in (+)', ZoomIn, Message.Zoomed({ factor: 1.25 })),
+          iconButton('zoom:all', 'Fit all (1)', Maximize, Message.FitAll()),
+        ),
       ),
-      h.p.class('board-state').attr('role', 'status').children(
-        h.code(path), scenario && [' · scenario ', h.code(scenario)],
-        focus.length < groups.length && ` · focus: ${focusNames.join(', ')}`,
+      h.div.class('board-line').children(
+        open && h.div.key('page').ref(pageTools).class('page-tools').attrs({ role: 'group', tabindex: '-1', 'aria-label': `${open.app}, ${open.variant}: ${open.label}` }).children(
+          h.strong(`${open.variant} · ${open.label}`),
+          open.id !== null && iconChoices({ h, model }, {
+            id: 'page-mode', label: 'Page mode', value: map.play ? 'play' : 'select', choices: [...modeChoices],
+            choose: value => Message.PlayChosen({ play: value === 'play' }),
+          }),
+          h.div.class('choices').children(
+            h.a.class('icon-button').attrs({
+              href: open.id === null ? new URL(open.href, h.props.base).href
+                : frameUrl(h.props.base, appFor(open.app).groups.find(group => group.id === open.id)!.entry, scenario, path),
+              target: '_blank', rel: 'noreferrer', 'aria-label': 'Open in tab', title: 'Open in tab',
+            }).children(icon(h, ExternalLink, { size: 16 })),
+            iconButton('page:close', 'Close page (Escape)', X, Message.TileClosed()),
+          ),
+        ),
+        h.p.class('board-state').attr('role', 'status').children(
+          onMap && !open && 'Choose a page to open it.',
+          onMap && open?.id === null && 'This page has no variant.',
+          (!onMap || open?.id) && h.code(path), (!onMap || open?.id) && scenario && [' · scenario ', h.code(scenario)],
+          !onMap && focus.length < groups.length && ` · focus: ${focusNames.join(', ')}`,
+        ),
       ),
       h.div.class('board-body').children(
-        h.div.class('frames').onMount(measure().pipe(Mount.map(width => Message.Resized({ width })))).children(
+        onMap ? mapView(h, model, h.props.base) : h.div.key('frames').class('frames').onMount(measure().pipe(Mount.map(width => Message.Resized({ width })))).children(
           compare ? comparePanes(h, model, compare, h.props.base) : variantFrames(h, model, h.props.base),
         ),
         h.aside.class('panel').attr('aria-label', 'Review panel').children(
           designSwitch(h, model),
           model.inspector === 'layered' ? layeredInspector(h, model, variantName)
             : selected ? inspector(h, model, selected, variantName)
+            : onMap ? h.p(!open ? 'Open a page on the map to edit it.' : open.id === null ? 'The board cannot edit this page.'
+              : map.play ? 'Choose Select elements to edit this page.' : 'Click any element on the page. Use the breadcrumb to select a parent element.')
             : h.p('Choose ', h.strong('Select element'), ', then click any element in a preview. Use the breadcrumb to select a parent element.'),
           changesView(h, model),
         ),

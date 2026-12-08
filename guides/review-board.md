@@ -1,20 +1,35 @@
 # Review board
 
-The review board compares design variants of one app on the same route and records review changes for a coding agent. It is a development tool. It is not part of the production build.
+The review board shows every page on one map, edits a page in place, compares its design variants, and records review changes for a coding agent. It is a development tool. It is not part of the production build.
 
 ## Choose how to request a change
 
 - **Review board controls.** Use a T3 browser annotation on the control itself, such as a toolbar button or an inspector field.
 - **Variant appearance or behavior.** Select the element inside the preview frame. Edit a value, or write a note. **Changes** has two row types: **Edits** saves value edits without an agent; a note row sends one note to an agent.
 
-## Use the board
+## Use the map
 
-1. Start the development server with `npm run dev`. Open the launcher and choose **Review board**. The board URL keeps the app, variants, width, route, and scenario.
+1. Start the development server with `npm run dev`. Open the launcher and choose **Review board**. The map shows one frame per app, one row per variant, and one live tile per named preview, in manifest order. A new preview in an app's manifest appears after a reload.
+2. Drag or scroll to pan. Pinch, or hold Cmd or Ctrl and scroll, to zoom. Choose an app name to zoom to its frame. Keys: `+`, `-`, `0` (100%), `1` (fit all), and the arrow keys to move between tiles.
+3. Choose a tile to open its page in place. A choice of another tile opens that one. The toolbar of the open page has two modes. Cmd+Shift+C or Ctrl+Shift+C changes the mode, also from inside the page.
+   - **Select elements** (default): a click selects an element for the inspector. It stays on after a selection.
+   - **Play:** use the page. Navigation clears the selection. Escape and the arrow keys belong to the page.
+4. Escape clears the selection. With no selection, it closes the page and returns to the earlier view of the map. A page that was used in Play loads again, so that the tile shows its named state.
+5. **Compare variants** shows the open page's route, scenario, and selected element in every variant that has the route. **Map** returns.
+6. The panel shows the changes of one app and names it. The **App** choice, an app name on the map, and an open page set it.
+7. A closed tile shows the drafts that were made on its own route. After **Save**, every tile shows the committed result.
+8. A change in **Changes** opens its tile. A change on a page without a tile opens in Compare.
+
+The URL keeps the open page, the width, and the camera. A URL with `variants` opens Compare.
+
+## Use Compare
+
+1. Choose **Compare variants**. The URL keeps the app, variants, width, route, and scenario.
 2. Navigate in any preview. Variants with the same route ID follow. A variant on standby receives no navigation, selection, or changes:
    - "has no page for this route": the variant has no route with that ID.
    - "has no record for this page": the variant has the route, but its page shows a not-found state.
 3. Choose **Select element** (Cmd+Shift+C on macOS, Ctrl+Shift+C elsewhere; Escape ends it) and click an element. The keys also work while focus is in a preview. In Chrome, the browser can take Cmd+Shift+C for its developer tools; then use the button. The board selects the exact element under the pointer. While **Select element** is on, the page does not react to the pointer, so the inspector shows the element's normal state, not its hover, focus or pressed state. Use the breadcrumb above the inspector to select a parent element.
-   - **More variants:** the variant icons sit with the other scope icons. **This variant** keeps the first selected variant. **All variants** selects the matching element in every other focused preview. While an element is selected, the caption of each other preview says "click to select here too"; a click anywhere in that preview adds its matching element, and a second click removes it. The matching element has the same structure and the same text, else it is the one element with the same text (Reading Room shows the Book intro in another structure), else it has the same structure. A preview without a match says "no matching element". **All variants** has two pressed looks. Some variants (a click in one other preview): the normal pressed look, with a light blue icon on hover; a click selects all. All variants: a blue button with a dark gray icon. The inspector shows the values of the first selected element. Each edit, note, text and **Request change** applies to every selected variant, with each variant's own value as "before". A newly selected variant gets the current text draft. **Request change** sends one note per variant. A new selection, a breadcrumb choice, or a route change that a variant does not follow removes the other variants. Escape clears the selection.
+   - **More variants:** the variant icons sit with the other scope icons. **This variant** keeps the first selected variant. **All variants** selects the matching element in every other focused preview. While an element is selected, the caption of each other preview says "click to select here too"; a click anywhere in that preview adds its matching element, and a second click removes it. The matching element has the same structure and the same text, else it is the one element with the same text (Reading Room shows the Book intro in another structure), else it has the same structure. A preview without a match says "no matching element". **All variants** has two pressed looks. Some variants (a click in one other preview): the normal pressed look, with a light blue icon on hover; a click selects all. All variants: a blue button with a dark gray icon. The inspector shows the values of the first selected element. Each edit, note, text and **Request change** applies to every selected variant, with each variant's own value as "before". A newly selected variant gets the current text draft. **Request change** sends one note per variant. A new selection, a breadcrumb choice, or a route change that a variant does not follow removes the other variants. Escape clears the selection. Text in the **Note** box becomes a note draft when the selection goes away.
 4. Set the **Scope** before you edit:
    - **Variant:** the selected variants.
    - **Elements:** inside a repeated element, such as a member card, choose this instance only or the same element in every instance.
@@ -35,7 +50,7 @@ The review board compares design variants of one app on the same route and recor
 9. **Edits** holds every style and text draft of the app. **Save** (disk icon) writes them to source and commits them, without an agent or a model, and without a Compare: you saw each value. A style goes to the variant's `edits.css` (`src/workspace/review/queue/edit-source.ts`) with the class selector that the board recorded when you selected the element; the variant imports `edits.css` after its own stylesheet. While the queue writes and checks the edits, the icon has the yellow *processing* background. The check runs typecheck, the build, and only the unit tests that import a changed file (`vitest related`); it takes a few seconds. When the commit is in `main`, the icon is a green check for two seconds, then the row goes away. The previews take the commit through hot updates, without a reload. If a check fails, the icon has the red *failed* background, the details show the reason, and the drafts stay: Save again. **Discard** (x icon) removes all edit drafts at once, without a warning.
 10. A note row has two icons, as the Edits row has. The first icon shows the note's state. **Send** (paper airplane) gives the note to an agent as its own batch. The icon then turns into a spinner: yellow while the batch waits, purple while an agent works. When the agent reports, it becomes **Accept and commit** (disk icon), then a spinner while the queue commits, then a green check. A problem shows a warning icon; its tooltip and the row details give the reason. **Remove** (x icon) removes an unsent note; after Send it becomes **Withdraw**. The agent's work and its questions show in the T3 Code thread "Review queue".
 11. An agent changes files only in a worktree that the queue makes for it. It never changes the main checkout and commits nothing. While the agent works, **Watch** in the row's details shows the agent's worktree (pane **current**) next to `main` (pane **previous**): each file it saves shows at once. Both panes also show your open edits, so the only difference is the agent's change. When the agent reports, the queue freezes the worktree as the candidate, and the pane switches to it.
-12. When the agent is done, the board opens **Compare** on the result by itself, unless another comparison is open, and the info icon becomes **Save**. Save commits the result, with a `Review-Request` line: a spinner while the queue checks it, then a green check for two seconds, then the row goes away. **Withdraw** rejects it. If `main` changed the same files in the meantime, the check sends the note to the agent again.
+12. When the agent is done, the board opens **Compare** on the result by itself, unless another comparison or a page on the map is open (then choose **Compare** in the row's details), and the info icon becomes **Save**. Save commits the result, with a `Review-Request` line: a spinner while the queue checks it, then a green check for two seconds, then the row goes away. **Withdraw** rejects it. If `main` changed the same files in the meantime, the check sends the note to the agent again.
 13. A note that needs a change outside its variant is **blocked**: the info icon becomes a warning, and the details name the shared file. **Request shared change** sends a note with the `shared` scope. After that change is committed, choose **Send again** on the blocked row.
 14. Closed work moves to the collapsed **History** section. After a note was withdrawn, **Edit and resubmit** puts it back in **Changes**. The development server sends each queue change to the board, so the status updates without a reload. While a batch waits for an agent or a check, the board also asks the queue every 3 seconds: a preview tab that lost its connection to the development server (for example after a server restart) still updates. Reload such a tab to get code changes again. Run one development server only: the agents call port 5173.
 
@@ -51,6 +66,11 @@ The inspector shows the log entry number, the Model, and the props of the select
 
 ## Known limits
 
+- The map shows named previews only. Use Play or Compare for another route.
+- A tile shows one screen of the page. A normal wheel scrolls an open page.
+- A page without a variant ID, such as Email, opens for viewing only.
+- A touch screen pans with one finger. Use the buttons to zoom.
+- In a workspace frame, a page can move the focus only while it has the focus (`src/workspace/bridge.dev.ts`). Otherwise each page that loads takes the keyboard.
 - The board works only with development servers on the same origin.
 - A change records one variant. An edit with more selected variants records one change per variant. A fix for a shared component needs a note that names the other variants.
 - A variant joins the selection only when its preview has an element with the same selector on the same page. An element in a closed component state, such as another tab, is not found: open the state in that preview first, before you select the element.

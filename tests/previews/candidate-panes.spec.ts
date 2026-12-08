@@ -158,3 +158,59 @@ test('A note goes to an agent: one button shows its state, Watch shows its workt
     await expect(paragraph).toHaveCSS('outline-style', 'solid');
   }
 });
+
+test('On the Map, Save reaches the tile, and an agent result waits while a page is open', async ({ page }) => {
+  await page.goto(`${repository.url}/review/`);
+  await waitForSettled(page);
+  const name = 'Club Web, Field Quest: Home';
+  const tile = page.getByRole('button', { name, exact: true });
+  const iframe = page.locator('iframe[title="Field Quest, Home at 390 px"]');
+  const heading = iframe.contentFrame().getByRole('heading', { level: 1 });
+  const color = () => heading.evaluate(node => getComputedStyle(node).color);
+  await tile.click();
+  await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
+  await waitForSettled(page);
+  // The pointer position in the scaled page.
+  const point = await heading.evaluate(node => {
+    const outer = window.frameElement!.getBoundingClientRect();
+    const inner = node.getBoundingClientRect();
+    const scale = outer.width / (window.frameElement as HTMLIFrameElement).offsetWidth;
+    return { x: outer.x + (inner.x + inner.width / 2) * scale, y: outer.y + (inner.y + inner.height / 2) * scale };
+  });
+  await page.mouse.click(point.x, point.y);
+  await waitForSettled(page);
+  await page.getByRole('textbox', { name: 'Color', exact: true }).fill('rgb(9, 99, 49)');
+  await expect.poll(color).toBe('rgb(9, 99, 49)');
+  const edits = page.getByRole('group', { name: 'Edits' });
+  await edits.getByRole('button', { name: 'Save edits' }).click();
+  await expect(edits.getByRole('button', { name: 'Saved' })).toBeVisible({ timeout: 60_000 });
+  await expect(edits).toHaveCount(0);
+  expect(repository.git('log', '-1', '--format=%s')).toBe('Review edits (field-quest): 1 style, 0 text');
+  await expect.poll(color, { timeout: 15_000 }).toBe('rgb(9, 99, 49)');
+
+  const note = 'Make the heading calmer.';
+  await page.getByLabel('Note').fill(note);
+  await page.getByRole('button', { name: 'Save note' }).click();
+  const row = page.locator('.changes .row').filter({ hasText: note });
+  await row.getByRole('button', { name: 'Send to the agent' }).click();
+  await expect(row).toContainText('waiting for the agent');
+  const view = await sendQueueOperation(repository.url, { type: 'history' }) as QueueView;
+  const queued = view.batches.find(entry => entry.kind === 'agent' && entry.status === 'queued')!;
+  const ref = { id: queued.id, revision: queued.revision };
+  const work = await sendQueueOperation(repository.url, { type: 'claimBatch', ref, worker: 'test' }) as AgentWork;
+  appendFileSync(join(work.path, 'src/club-web/variants/field-quest/field-quest.css'), '\n.field-quest h1 { font-style: italic; }\n');
+  await sendQueueOperation(repository.url, { type: 'reportBatch', ref, token: work.token, note: 'Done.' });
+  await expect(row).toContainText('ready to accept');
+  await waitForSettled(page);
+  await expect(page.getByRole('group', { name, exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Compare', exact: true })).toHaveCount(0);
+
+  // The reviewer opens the result, and Map returns to the tiles.
+  await row.locator('summary').first().click();
+  await row.getByRole('button', { name: 'Compare' }).click();
+  await expect(page.getByRole('group', { name: 'Compare', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(tile).toBeVisible();
+  await row.getByRole('button', { name: 'Withdraw' }).click();
+  await expect(row).toHaveCount(0);
+});

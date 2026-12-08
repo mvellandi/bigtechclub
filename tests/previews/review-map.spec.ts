@@ -1,0 +1,297 @@
+import AxeBuilder from '@axe-core/playwright';
+import { type Locator, type Page } from '@playwright/test';
+import { experiences } from '../../src/workspace/experiences.dev';
+import { expect, test, waitForSettled } from '../support/browser';
+
+const home = 'Club Web, Field Quest: Home';
+const berlin = 'Club Web, Field Quest: Members in Berlin';
+const noMatches = 'Club Web, Field Quest: No matches';
+const tile = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+/** The toolbar group of the open page. */
+const tools = (page: Page, name: string) => page.getByRole('group', { name, exact: true });
+const zoom = (page: Page) => page.getByTitle('Zoom to 100% (0)');
+const frame = (page: Page, title: string, width = 390) => page.frameLocator(`iframe[title="${title} at ${width} px"]`);
+const pageFrame = (page: Page, name: string) => frame(page, name.replace('Club Web, ', '').replace(':', ','));
+const mina = '[data-review-key="mina-rao"]';
+const padding = (page: Page, name: string) => pageFrame(page, name).locator(mina).first().evaluate(node => getComputedStyle(node).paddingTop);
+
+async function inView(page: Page, name: string) {
+  await expect.poll(async () => {
+    const box = await tile(page, name).boundingBox();
+    const view = await page.locator('.map-view').boundingBox();
+    return box && view && box.x >= view.x - 1 && box.y >= view.y - 1
+      && box.x + box.width <= view.x + view.width + 1 && box.y + box.height <= view.y + view.height + 1;
+  }).toBe(true);
+}
+
+async function openMap(page: Page, query = '') {
+  await page.goto('/review/' + query);
+  await waitForSettled(page);
+}
+
+async function open(page: Page, name: string) {
+  await tile(page, name).click();
+  await expect(tools(page, name)).toBeVisible();
+  await waitForSettled(page);
+}
+
+/** Clicks with the real pointer. Playwright's own click misses in a scaled frame. */
+async function press(page: Page, target: Locator) {
+  await target.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const point = await target.evaluate(node => {
+    const iframe = window.frameElement as HTMLIFrameElement;
+    const outer = iframe.getBoundingClientRect();
+    const inner = node.getBoundingClientRect();
+    const scale = outer.width / iframe.offsetWidth;
+    return { x: outer.x + (inner.x + inner.width / 2) * scale, y: outer.y + (inner.y + inner.height / 2) * scale };
+  });
+  await page.mouse.click(point.x, point.y);
+}
+
+async function selectMina(page: Page, name: string) {
+  await press(page, pageFrame(page, name).getByRole('link', { name: 'Mina Rao' }));
+  await waitForSettled(page);
+  await expect(page.getByRole('navigation', { name: 'Element path' })).toBeVisible();
+}
+
+test('the launcher opens a map with a live page for every named preview', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Review board' }).click();
+  await waitForSettled(page);
+  const names = experiences.flatMap(app => app.previews.flatMap(group => group.links.map(link => `${app.name}, ${group.name}: ${link.label}`)));
+  await expect(page.locator('.tile iframe')).toHaveCount(names.length);
+  for (const name of names) await inView(page, name);
+  await expect(pageFrame(page, home).locator('#root')).toHaveAttribute('data-variant', 'field-quest');
+  // The pages focus themselves when they load. The map keeps the keyboard.
+  await expect(page.locator('.tile iframe:focus')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Desktop (1280 px)' }).click();
+  await expect(frame(page, 'Field Quest, Home', 1280).getByRole('main')).toBeVisible();
+  for (const name of names) await inView(page, name);
+  await page.reload();
+  await expect(page.locator('.tile iframe')).toHaveCount(names.length);
+});
+
+test('a page opens in place without a reload, and an edit stays visible after it closes', async ({ page }) => {
+  await openMap(page);
+  const before = await zoom(page).innerText();
+  await pageFrame(page, berlin).locator('body').evaluate(() => { (window as { marker?: boolean }).marker = true; });
+  await open(page, berlin);
+  expect(await pageFrame(page, berlin).locator('body').evaluate(() => (window as { marker?: boolean }).marker)).toBe(true);
+  await expect(page).toHaveURL(/preview=club-web-field-quest-members-in-berlin/);
+
+  await selectMina(page, berlin);
+  await page.getByRole('navigation', { name: 'Element path' }).getByRole('button', { name: 'member-card (mina-rao)' }).click();
+  await page.getByRole('textbox', { name: 'Padding top', exact: true }).fill('41px');
+  await expect.poll(() => padding(page, berlin)).toBe('41px');
+
+  // Select stays on: the next click selects another element and does not follow the link.
+  await press(page, pageFrame(page, berlin).getByRole('heading', { name: 'Member directory' }));
+  await waitForSettled(page);
+  await expect(page.locator('.board-state')).toContainText('/members?place=Berlin');
+
+  // Escape clears the selection, then closes the page. It works inside the page and on the board.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('navigation', { name: 'Element path' })).toHaveCount(0);
+  await expect(tools(page, berlin)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tile(page, berlin)).toBeFocused();
+  await expect(zoom(page)).toHaveText(before);
+  await expect(page).not.toHaveURL(/preview=/);
+  expect(await padding(page, berlin)).toBe('41px');
+  expect(await padding(page, 'Club Web, Pocket Atlas: Members in Berlin')).not.toBe('41px');
+  expect(await pageFrame(page, berlin).locator('body').evaluate(() => (window as { marker?: boolean }).marker)).toBe(true);
+});
+
+test('Play uses the page, navigation clears the selection, and the tile shows its named page again', async ({ page }) => {
+  await openMap(page);
+  await open(page, berlin);
+  await selectMina(page, berlin);
+  await page.getByLabel('Note').fill('Use a larger name.');
+  await tools(page, berlin).getByRole('button', { name: /^Play/ }).click();
+  await press(page, pageFrame(page, berlin).getByRole('link', { name: 'Mina Rao' }));
+  await expect(page.locator('.board-state')).toContainText('/members/mina-rao');
+  await expect(page.getByRole('navigation', { name: 'Element path' })).toHaveCount(0);
+  // The unsaved note is a draft now.
+  await expect(page.locator('.changes .row').filter({ hasText: 'Use a larger name.' })).toHaveCount(1);
+
+  // The keys change the mode from inside the page.
+  await page.keyboard.press('ControlOrMeta+Shift+C');
+  await expect(tools(page, berlin).getByRole('button', { name: /^Select elements/ })).toHaveAttribute('aria-pressed', 'true');
+  await tools(page, berlin).getByRole('button', { name: 'Close page' }).click();
+  await expect(tile(page, berlin)).toBeFocused();
+  await expect(pageFrame(page, berlin).getByRole('heading', { name: 'Member directory' })).toBeVisible();
+});
+
+test('in Play, Escape belongs to the page', async ({ page }) => {
+  const atlas = 'Club Web, Pocket Atlas: Home';
+  await openMap(page);
+  await open(page, atlas);
+  await tools(page, atlas).getByRole('button', { name: /^Play/ }).click();
+  await press(page, pageFrame(page, atlas).getByRole('button', { name: 'Open navigation' }));
+  await expect(pageFrame(page, atlas).getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pageFrame(page, atlas).getByRole('dialog')).toBeHidden();
+  await expect(tools(page, atlas)).toBeVisible();
+});
+
+test('another tile of the same variant opens with no selection, and keeps the note as a draft', async ({ page }) => {
+  await openMap(page);
+  await open(page, berlin);
+  await selectMina(page, berlin);
+  await page.getByLabel('Note').fill('Check this card.');
+  await tile(page, noMatches).click();
+  await expect(tools(page, noMatches)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Element path' })).toHaveCount(0);
+  await expect(page.locator('.board-state')).toContainText('specialty=Retrieval');
+  const row = page.locator('.changes .row').filter({ hasText: 'Check this card.' });
+  await expect(row).toHaveCount(1);
+
+  // The change opens its own tile again, with its element selected.
+  await row.locator('summary').first().click();
+  await row.getByRole('button', { name: /member-card/ }).first().click();
+  await expect(tools(page, berlin)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Element path' })).toBeVisible();
+});
+
+test('Compare keeps the route and the selected element, and Map returns', async ({ page }) => {
+  await openMap(page);
+  await open(page, berlin);
+  await selectMina(page, berlin);
+  await expect(page.getByRole('button', { name: 'All variants' })).toHaveAttribute('aria-description', 'Use Compare to select more variants.');
+  await page.getByRole('button', { name: 'Compare variants' }).click();
+  await waitForSettled(page);
+  await expect(page).toHaveURL(/variants=pocket-atlas%2Cfield-quest&path=%2Fmembers%3Fplace%3DBerlin/);
+  await expect(frame(page, 'Field Quest').locator('[data-review-selected]')).toHaveCount(1);
+  await expect(page.getByRole('navigation', { name: 'Element path' })).toBeVisible();
+  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(tile(page, berlin)).toBeVisible();
+  await expect(page).not.toHaveURL(/variants=/);
+});
+
+test('a change on a page without a tile opens in Compare', async ({ page }) => {
+  await openMap(page);
+  await open(page, home);
+  await tools(page, home).getByRole('button', { name: /^Play/ }).click();
+  await press(page, pageFrame(page, home).getByRole('main').getByRole('link', { name: 'Find members' }));
+  await expect(page.locator('.board-state')).toHaveText('/members');
+  await tools(page, home).getByRole('button', { name: /^Select elements/ }).click();
+  await selectMina(page, home);
+  await page.getByLabel('Note').fill('A note on the directory.');
+  await page.getByRole('button', { name: 'Save note' }).click();
+  await tools(page, home).getByRole('button', { name: 'Close page' }).click();
+  const row = page.locator('.changes .row').filter({ hasText: 'A note on the directory.' });
+  await row.locator('summary').first().click();
+  await row.getByRole('button', { name: /member-card/ }).first().click();
+  await expect(page).toHaveURL(/variants=field-quest&path=%2Fmembers/);
+  await expect(frame(page, 'Field Quest').locator('[data-review-selected]')).toHaveCount(1);
+});
+
+test('Email opens for viewing only and leaves the app as it is', async ({ page }) => {
+  await openMap(page);
+  const email = 'Email, Chapter announcement: Frame the problem';
+  await open(page, email);
+  await expect(page.locator('.panel')).toContainText('The board cannot edit this page.');
+  await expect(tools(page, email).getByRole('button', { name: /^Play/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Changes · Club Web' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tile(page, email)).toBeFocused();
+});
+
+test('typing in the inspector stays exact while every page loads again', async ({ page }) => {
+  await openMap(page);
+  await open(page, berlin);
+  await selectMina(page, berlin);
+  await page.getByLabel('Note').click();
+  await page.locator('.tile iframe').evaluateAll(nodes => nodes.forEach(node => (node as HTMLIFrameElement).contentWindow!.location.reload()));
+  const text = 'The quick brown fox jumps over the lazy dog. '.repeat(2).trim();
+  await page.keyboard.type(text, { delay: 25 });
+  await expect(page.getByLabel('Note')).toHaveValue(text);
+});
+
+test('a drag pans without opening a tile, and the wheel pans and zooms, also over an open page', async ({ page }) => {
+  await openMap(page);
+  const start = (await tile(page, home).boundingBox())!;
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 40, { steps: 4 });
+  await page.mouse.up();
+  await waitForSettled(page);
+  const dragged = (await tile(page, home).boundingBox())!;
+  expect(dragged.x - start.x).toBeCloseTo(60, 0);
+  expect(dragged.y - start.y).toBeCloseTo(40, 0);
+  await page.mouse.wheel(30, 20);
+  await expect.poll(async () => Math.round((await tile(page, home).boundingBox())!.x - dragged.x)).toBe(-30);
+  await expect(page).toHaveURL(/camera=/);
+  await waitForSettled(page);
+  const placed = (await tile(page, home).boundingBox())!;
+  await page.reload();
+  await waitForSettled(page);
+  expect((await tile(page, home).boundingBox())!.x).toBeCloseTo(placed.x, -1);
+
+  await open(page, home);
+  const iframe = page.locator('.tile[data-open] iframe');
+  const box = (await iframe.boundingBox())!;
+  const percent = parseInt(await zoom(page).innerText());
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => pageFrame(page, home).locator('html').evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(parseInt(await zoom(page).innerText())).toBe(percent);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, 40);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => parseInt(await zoom(page).innerText())).toBeLessThan(percent);
+  // The browser zoom did not change.
+  expect(await page.evaluate(() => window.visualViewport!.scale * window.devicePixelRatio)).toBe(1);
+});
+
+test('the keyboard moves between tiles, and the camera follows', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await openMap(page);
+  await page.keyboard.press('0');
+  await expect(zoom(page)).toHaveText('100%');
+  await page.keyboard.press('ArrowRight');
+  const [first, second] = experiences[0].previews[0].links.map(link => `Club Web, ${experiences[0].previews[0].name}: ${link.label}`);
+  await expect(tile(page, first)).toBeFocused();
+  await inView(page, first);
+  await page.keyboard.press('ArrowRight');
+  await expect(tile(page, second)).toBeFocused();
+  await inView(page, second);
+  await page.keyboard.press('Enter');
+  await expect(tools(page, second)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(tools(page, second).getByRole('button', { name: /^Select elements/ })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(tools(page, second).getByRole('button', { name: /^Play/ })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tile(page, second)).toBeFocused();
+});
+
+for (const width of [390, 1280]) {
+  test(`the map has no horizontal overflow in a ${width} px window, and passes the accessibility scan`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openMap(page);
+    const scan = async () => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .exclude('iframe').analyze()).violations.map(violation => ({ rule: violation.id, targets: violation.nodes.map(node => node.target) }));
+    expect(await scan()).toEqual([]);
+    await open(page, home);
+    expect(await scan()).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+test('a change of app finds the source of its text drafts, so Save can run', async ({ page }) => {
+  await openMap(page);
+  await open(page, berlin);
+  await press(page, pageFrame(page, berlin).getByRole('heading', { name: 'Member directory' }));
+  await waitForSettled(page);
+  await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Member directory, edited');
+  await waitForSettled(page);
+  await openMap(page, '?app=Twitter+profile');
+  await expect(page.getByRole('heading', { name: 'Changes · Twitter profile' })).toBeVisible();
+  await page.getByLabel('App').selectOption('Club Web');
+  await waitForSettled(page);
+  // Any answer of the queue counts: the source of this text can change.
+  await expect(page.locator('.changes .text-group .plan')).toHaveText(/^(Saves|Needs an agent)/);
+});

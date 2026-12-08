@@ -1,20 +1,13 @@
-// The canvas layout and camera, as pure functions. World units are CSS pixels at 100 % zoom.
+// The map layout and camera, as pure functions. World units are CSS pixels at camera zoom 1.
 // The layout comes from the launcher manifests: one frame per app, one row per variant, one tile per named preview.
-import type { ExperienceManifest } from '../manifest';
-import { previewName } from '../manifest';
+import type { ExperienceManifest } from '../../manifest';
+import { previewName } from '../../manifest';
 
 export interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 export interface Size { readonly width: number; readonly height: number }
 /** The screen position of the world origin, and the zoom. */
 export interface Camera { readonly x: number; readonly y: number; readonly zoom: number }
-export type Device = 'phone' | 'desktop';
 export type Direction = 'left' | 'right' | 'up' | 'down';
-
-/** The page viewport of each screenshot project in playwright.visual.config.ts, and the tile's scale. */
-export const devices = {
-  phone: { width: 390, height: 844, tileScale: 1, boardWidth: 390 },
-  desktop: { width: 1440, height: 1000, tileScale: 0.5, boardWidth: 1280 },
-} as const;
 
 const padding = 48;
 const frameGap = 160;
@@ -27,26 +20,18 @@ const rowGap = 48;
 export interface Tile extends Box {
   readonly key: string;
   readonly app: string;
+  /** The variant's name and ID. The ID is null for a page that the board cannot edit. */
   readonly variant: string;
+  readonly id: string | null;
   readonly label: string;
   readonly href: string;
-  /** The review board page for the same variant, route, and scenario. Null when the board does not list the variant. */
-  readonly review: string | null;
+  readonly path: string;
+  readonly scenario: string;
 }
 
-function reviewHref(app: string, variant: string, href: string, device: Device) {
-  const url = new URL(href, 'http://origin/');
-  const query = new URLSearchParams({
-    app, variants: variant, width: String(devices[device].boardWidth), path: url.hash.slice(1) || '/',
-  });
-  const scenario = url.searchParams.get('scenario');
-  if (scenario) query.set('scenario', scenario);
-  return `../review/?${query}`;
-}
-
-export function layoutOf(experiences: readonly ExperienceManifest[], device: Device) {
-  const { width, height, tileScale } = devices[device];
-  const tile = { width: width * tileScale, height: height * tileScale };
+/** `scale` is the size of a page in the world. Wide pages use less than 1, so that the whole map stays readable. */
+export function layoutOf(experiences: readonly ExperienceManifest[], page: Size, scale: number) {
+  const tile = { width: page.width * scale, height: page.height * scale };
   let x = 0;
   const frames = experiences.map(app => {
     const columns = Math.max(1, ...app.previews.map(group => group.links.length));
@@ -57,12 +42,15 @@ export function layoutOf(experiences: readonly ExperienceManifest[], device: Dev
       y = top + tile.height + tileLabel + rowGap;
       return {
         name: group.name, x: left, y: top - rowHeader,
-        tiles: group.links.map((link, index): Tile => ({
-          ...tile, x: left + index * (tile.width + tileGap), y: top,
-          key: previewName(app.name, group.name, link.label),
-          app: app.name, variant: group.name, label: link.label, href: link.href,
-          review: group.id && group.entry ? reviewHref(app.name, group.id, link.href, device) : null,
-        })),
+        tiles: group.links.map((link, index): Tile => {
+          const url = new URL(link.href, 'http://origin/');
+          return {
+            ...tile, x: left + index * (tile.width + tileGap), y: top,
+            key: previewName(app.name, group.name, link.label),
+            app: app.name, variant: group.name, id: group.id && group.entry ? group.id : null, label: link.label, href: link.href,
+            path: url.hash.slice(1) || '/', scenario: url.searchParams.get('scenario') ?? '',
+          };
+        }),
       };
     });
     const frame = { name: app.name, x, y: 0, width: columns * (tile.width + tileGap) - tileGap + 2 * padding, height: y, rows };
@@ -85,9 +73,9 @@ export function zoomAt(camera: Camera, point: { x: number; y: number }, next: nu
   return { x: point.x - (point.x - camera.x) * ratio, y: point.y - (point.y - camera.y) * ratio, zoom };
 }
 
-/** Centers the box in the view at the largest zoom that shows all of it, up to 100 %. */
-export function fit(box: Box, view: Size, margin = 32): Camera {
-  const zoom = clampZoom(Math.min(1, (view.width - 2 * margin) / box.width, (view.height - 2 * margin) / box.height));
+/** Centers the box in the view at the largest zoom that shows all of it, up to `limit`. */
+export function fit(box: Box, view: Size, limit = 1, margin = 32): Camera {
+  const zoom = clampZoom(Math.min(limit, (view.width - 2 * margin) / box.width, (view.height - 2 * margin) / box.height));
   return {
     x: (view.width - box.width * zoom) / 2 - box.x * zoom,
     y: (view.height - box.height * zoom) / 2 - box.y * zoom,

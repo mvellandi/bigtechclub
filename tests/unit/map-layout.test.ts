@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fit, layoutOf, neighbor, reveal, zoomAt } from '../../src/workspace/canvas/layout';
+import { fit, layoutOf, neighbor, reveal, zoomAt } from '../../src/workspace/review/map/layout';
 
 const experiences = [
   {
@@ -13,10 +13,10 @@ const experiences = [
   },
   { name: 'Email', href: './email/', previews: [{ name: 'News', links: [{ label: 'Issue 1', href: './email/' }] }] },
 ];
-const { frames, tiles, bounds } = layoutOf(experiences, 'phone');
+const { frames, tiles, bounds } = layoutOf(experiences, { width: 390, height: 844 }, 1);
 const [home, berlin, two, email] = tiles;
 
-describe('canvas layout', () => {
+describe('map layout', () => {
   it('places one frame per app, one row per variant, and one tile per preview', () => {
     expect(tiles.map(tile => tile.key)).toEqual(['site-one-home', 'site-one-berlin', 'site-two-home', 'email-news-issue-1']);
     expect(berlin.y).toBe(home.y);
@@ -30,12 +30,10 @@ describe('canvas layout', () => {
     expect(bounds.width).toBe(frames[1].x + frames[1].width);
   });
 
-  it('links a tile to the same variant, route, and scenario on the review board', () => {
-    const query = new URL(berlin.review!, 'http://origin/canvas/').searchParams;
-    expect(Object.fromEntries(query)).toEqual({
-      app: 'Site', variants: 'one', width: '390', path: '/members?place=Berlin&specialty=Retrieval', scenario: 'long',
-    });
-    expect(email.review).toBeNull();
+  it('gives each tile the variant, route, and scenario that the board opens', () => {
+    expect(berlin).toMatchObject({ app: 'Site', id: 'one', path: '/members?place=Berlin&specialty=Retrieval', scenario: 'long' });
+    expect(home).toMatchObject({ path: '/', scenario: '' });
+    expect(email.id).toBeNull();
   });
 
   it('moves to the closest tile in a direction', () => {
@@ -47,7 +45,7 @@ describe('canvas layout', () => {
   });
 });
 
-describe('canvas camera', () => {
+describe('map camera', () => {
   const view = { width: 1000, height: 800 };
 
   it('keeps the point under the pointer when it zooms, and limits the zoom', () => {
@@ -58,9 +56,10 @@ describe('canvas camera', () => {
     expect(zoomAt(before, { x: 0, y: 0 }, 100).zoom).toBe(4);
   });
 
-  it('fits a box in the center, up to 100 %', () => {
+  it('fits a box in the center, up to the zoom limit', () => {
     expect(fit({ x: 0, y: 0, width: 1872, height: 100 }, view)).toEqual({ x: 32, y: 375, zoom: 0.5 });
     expect(fit({ x: 10, y: 10, width: 100, height: 100 }, view).zoom).toBe(1);
+    expect(fit({ x: 10, y: 10, width: 100, height: 100 }, view, 2).zoom).toBe(2);
   });
 
   it('moves only as far as needed to show a box', () => {

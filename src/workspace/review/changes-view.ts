@@ -264,7 +264,7 @@ export function changesView(h: Html.H<Message>, model: Board) {
   const rows = agentRows(model, edits);
   const showEdits = edits.entries.length > 0 || edits.running || edits.failed !== null || model.finished.includes('edits');
   return [h.section.class('changes').attr('aria-labelledby', 'changes-title').children(
-    h.h2.id('changes-title').children('Changes'),
+    h.h2.id('changes-title').children('Changes', model.view === 'map' && h.span.class('count').children(` · ${model.app}`)),
     model.changes.some(change => change.app === model.app && (change.style || change.text)) && h.label.class('toggle').children(
       h.input.attr('type', 'checkbox').checked(model.showChanges).on('change', ({ checked }) => Message.ShowChanges({ show: checked })),
       'Show changes in previews',

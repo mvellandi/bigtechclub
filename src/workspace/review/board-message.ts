@@ -1,9 +1,11 @@
 import { UiSchema } from 'effect/ui';
 import { Schema } from 'effect';
-import { Width } from './board-state';
+import { ViewId, Width } from './board-state';
 import { Change, Scope } from './change-set';
 import { FrameEvent } from './preview-frame';
 import { InspectorId } from './inspectors';
+import { CameraSchema } from './map/gestures';
+import { SizeSchema } from './map/map-state';
 import { QueueView, Reference, RequestRecord, TextOption } from './queue/protocol';
 
 /** The panel section that shows the result of a queue operation. */
@@ -11,6 +13,23 @@ const QueuePlace = Schema.Literals(['changes', 'save', 'sync']);
 
 export const Message = UiSchema.TaggedEnum({
   Resized: { width: Schema.Finite },
+  /** Compare keeps the open page of the Map: its route, scenario, and selected element, in every variant with the route. */
+  ViewChosen: { view: ViewId },
+  MapResized: { size: SizeSchema },
+  /** A pan or zoom gesture ended. */
+  CameraRested: { camera: CameraSchema },
+  Zoomed: { factor: Schema.Finite },
+  ZoomReset: {},
+  FitAll: {},
+  /** Zooms to an app's frame. The panel then shows the changes of that app. */
+  FrameChosen: { name: Schema.String },
+  Arrow: { direction: Schema.Literals(['left', 'right', 'up', 'down']) },
+  TileFocused: { key: Schema.String },
+  TileOpened: { key: Schema.String },
+  /** Escape on the Map: clears the selection, or closes the open page when nothing is selected. */
+  PageEscaped: {},
+  TileClosed: {},
+  PlayChosen: { play: Schema.Boolean },
   AppChanged: { app: Schema.String },
   VariantToggled: { id: Schema.String, enabled: Schema.Boolean },
   WidthChanged: { width: Width },
@@ -19,7 +38,8 @@ export const Message = UiSchema.TaggedEnum({
   PickingToggled: {},
   PickingEnded: {},
   InspectorChanged: { inspector: InspectorId, layer: Schema.Int },
-  Frame: { variant: Schema.String, event: FrameEvent },
+  /** `tile` is the page's tile on the Map, or null in Compare. */
+  Frame: { tile: Schema.NullOr(Schema.String), variant: Schema.String, event: FrameEvent },
   ChoseAncestor: { selector: Schema.String },
   ClearedSelection: {},
   ScopeChanged: { scope: Scope },

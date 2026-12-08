@@ -3,16 +3,17 @@ import type { Html } from 'effect/ui/html';
 import { X } from 'lucide';
 import { icon } from '../../ui/icon';
 import { Message } from './board-message';
-import { activeGroups, appFor, focusFor, frameUrl, heights, routeFocus, targetsOf, type Board } from './board-state';
+import { activeGroups, appFor, focusFor, frameUrl, routeFocus, targetsOf, type Board } from './board-state';
 import { changesCss, textDrafts } from './change-set';
 import { tip } from './controls/controls';
+import { heightOf } from './map/map-state';
 import { PreviewFrame, viewConfig, type FrameConfig } from './preview-frame';
 import { selectorFor } from './selection';
 
 function sizeOf(model: Board, columns: number) {
   const { width, columnWidth } = model;
   const available = columnWidth ? (columnWidth - (columns - 1) * 16) / columns : width;
-  return { height: heights[width], scale: Math.min(1, Math.max(0, available / width)) };
+  return { height: heightOf(width), scale: Math.min(1, Math.max(0, available / width)) };
 }
 
 /** The configuration of a live preview of one of the app's variants, with its drafts, selection, and links. */
@@ -69,7 +70,7 @@ export function variantFrames(h: Html.H<Message>, model: Board, base: string) {
             title: `${group.name} at ${width} px`, src, width, height, scale, inert: !focused,
             config: variantConfig(model, group.id, { path: hasRoute ? path : null, focused, picking: model.picking }),
           },
-          onEmit: event => Message.Frame({ variant: group.id, event }),
+          onEmit: event => Message.Frame({ tile: null, variant: group.id, event }),
         }),
         !focused && h.div.class('standby').attrs({ role: 'note', 'aria-label': `${group.name} standby` }).children(
           h.strong(hasRoute ? `${group.name} has no record for this page.` : `${group.name} has no page for this route.`),

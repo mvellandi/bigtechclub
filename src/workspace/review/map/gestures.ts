@@ -60,6 +60,8 @@ function connect(view: HTMLElement, onRest: (camera: Camera) => void) {
   view.addEventListener('mousedown', event => event.preventDefault(), { signal });
   view.addEventListener('pointerdown', event => {
     dropClick = false;
+    // The press does not move focus (above), so take the keyboard back from a live page.
+    if (document.activeElement instanceof HTMLIFrameElement) document.activeElement.blur();
     if (press || !live || event.button > 1) return;
     press = { id: event.pointerId, x: event.clientX, y: event.clientY, camera: live, dragging: false };
   }, { signal });
@@ -120,7 +122,7 @@ function connect(view: HTMLElement, onRest: (camera: Camera) => void) {
  * Pans and zooms the world. The mount moves the world itself during a gesture and reports the camera when the gesture
  * rests, so that a gesture adds one entry to the message log, not one per frame.
  */
-export const gestures = Mount.makeStream('CanvasGestures', {
+export const gestures = Mount.makeStream('MapGestures', {
   args: { camera: Schema.NullOr(CameraSchema) }, paint,
 }, (view: HTMLElement, _initial, changes) => Stream.callback<Camera>(queue => Effect.gen(function* () {
   const connection = yield* Effect.acquireRelease(
@@ -130,7 +132,7 @@ export const gestures = Mount.makeStream('CanvasGestures', {
   yield* Stream.runForEach(changes, ({ camera }) => Effect.sync(() => connection.show(camera)));
 })));
 
-export const measure = Mount.makeStream('MeasureCanvas', {}, (node: HTMLElement) =>
+export const measure = Mount.makeStream('MeasureMap', {}, (node: HTMLElement) =>
   Stream.callback<{ width: number; height: number }>(queue => Effect.acquireRelease(
     Effect.sync(() => {
       const observer = new ResizeObserver(([entry]) => Queue.offerUnsafe(queue, {
@@ -141,34 +143,3 @@ export const measure = Mount.makeStream('MeasureCanvas', {}, (node: HTMLElement)
     }),
     observer => Effect.sync(() => observer.disconnect()),
   )));
-
-const intentWindow = 500;
-
-/**
- * Keeps focus in the viewer when the live page focuses itself, as Club Web does after it loads. Without this, the page
- * takes the arrow keys and Escape. A press in the page or the Tab key still moves focus into it.
- */
-export const keepFocus = Mount.make('KeepViewerFocus', {}, (stage: HTMLElement) => Effect.gen(function* () {
-  yield* Effect.acquireRelease(Effect.sync(() => {
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    const dialog = stage.closest<HTMLElement>('[role="dialog"]');
-    let intent = -Infinity;
-    let last: HTMLElement | null = null;
-    const intend = () => { intent = performance.now(); };
-    document.addEventListener('keydown', event => { if (event.key === 'Tab') intend(); }, { capture: true, signal });
-    document.addEventListener('focusin', event => {
-      if (event.target instanceof HTMLElement && !(event.target instanceof HTMLIFrameElement)) last = event.target;
-    }, { signal });
-    // The load event does not bubble, but the capture phase passes the stage.
-    stage.addEventListener('load', event => {
-      if (event.target instanceof HTMLIFrameElement) event.target.contentDocument?.addEventListener('pointerdown', intend, { capture: true, signal });
-    }, { capture: true, signal });
-    window.addEventListener('blur', () => window.setTimeout(() => {
-      if (signal.aborted || !stage.contains(document.activeElement) || performance.now() - intent < intentWindow) return;
-      (last && last.isConnected && dialog?.contains(last) ? last : dialog)?.focus({ preventScroll: true });
-    }), { signal });
-    return listeners;
-  }), listeners => Effect.sync(() => listeners.abort()));
-  return yield* Effect.never;
-}));
